@@ -1,6 +1,6 @@
 # ROADMAP.md — Gemlik Live
 
-Prioritised plan aligned with the approved decisions in `docs/PROJECT_DECISIONS.md` (D1–D9). Issue IDs (G, S, F, T) refer to `PROJECT_STATUS.md` §4; open questions (O1–O11) to `PROJECT_DECISIONS.md` §3. Nothing below has been started.
+Prioritised plan aligned with the approved decisions in `docs/PROJECT_DECISIONS.md` (D1–D9). Issue IDs (G, S, F, T) refer to `PROJECT_STATUS.md` §4; open questions (O1–O11) to `PROJECT_DECISIONS.md` §3. Task status is tracked in `TASKS.md`.
 
 Principles: do not rewrite; preserve the visual identity and working features; keep provenance honest (mapped / estimated / simulated); measure before optimising; accuracy and visual quality are balanced (D8). **No performance target, licence permission, data source or technical approach is decided unless it is in PROJECT_DECISIONS.md.** Tasks that depend on an open decision say so under "Gate".
 

@@ -206,7 +206,6 @@ export function traffic(roads: Road[], height: Height) {
     body.setColorAt(i, new T.Color(colors[Math.floor(rng() * colors.length)])),
   );
   group.add(body, glass);
-  body.castShadow = true;
   body.frustumCulled = glass.frustumCulled = false;
   const obj = new T.Object3D();
   const update = (dt: number) => {

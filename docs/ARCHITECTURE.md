@@ -66,7 +66,7 @@ A schema change must update, together: `pipeline/*.py` (including `validate`), t
 
 - One non-indexed `BufferGeometry` per chunk, built with the `Triangles` helper (per-vertex colour, flat normals via `computeVertexNormals`). Buildings are chunked in 160 m cells, walls and roofs separately; `userData.owners[faceIndex] -> Building` powers picking. Keep the owner arrays aligned with triangle order when editing `buildings.ts`.
 - Materials use `DoubleSide` and vertex colours. Walls share one 128 px canvas facade texture plus an emissive night texture. Repeated props use `InstancedMesh`.
-- Shadows: one directional light, `shadowMap.autoUpdate = false`. The map is refreshed only in `setHour` (solar angle change > 0.035 rad) and `setLayer`. Anything that moves and casts a shadow shows a stale shadow unless an update is requested (issue S1).
+- Shadows: one directional light, `shadowMap.autoUpdate = false`. The map is refreshed only in `setHour` (solar angle change > 0.035 rad) and `setLayer`. Cars do not cast shadows (issue S1); anything that moves and casts a shadow shows a stale shadow unless an update is requested.
 - Camera: orthographic, home direction `(-0.61, 1.06, 1.14)`, zoom 0.48–15, pan clamped to the grid-aligned bounds. Pixel ratio capped at 1.75; shadow map 4096² (2048² on coarse pointers).
 - Time: `main.ts` advances the hour with `setInterval` (0.05 h per 150 ms while playing); `scene.ts` derives the sun from the **current real date** (declination, equation of time) and Türkiye time (UTC+3, meridian 45° E). The date is not exposed in the UI.
 - Procedural randomness is deterministic: seed from `hash(item.id)` (`geography.ts`), never `Math.random()`.

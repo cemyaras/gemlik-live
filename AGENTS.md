@@ -16,6 +16,7 @@ Read the section you need, not the whole file. Search by heading or issue ID.
 | Product scope, languages, weather, platforms, open questions | `docs/PROJECT_DECISIONS.md` |
 | Existing bugs, known issues, git/deploy state | `PROJECT_STATUS.md` (look up the issue ID, e.g. `S1`) |
 | Planning, what to build next | `ROADMAP.md` (only the relevant phase) |
+| Task status, priority, dependencies, blockers | `TASKS.md` (look up the ROADMAP ID, e.g. `P1.1`) |
 | Build, deploy setup, running locally | `README.md` |
 
 ## Commands
@@ -54,3 +55,6 @@ There is no test runner, linter or e2e suite yet, and CI does not validate data.
 15. Measure before optimising. Avoid per-frame allocations and per-building draw calls; use instancing for repeated props.
 16. New user-visible text must be localisable (Turkish and English are both required; the UI is English only today).
 17. Respect the base path `/gemlik-live/`: new static assets and fetches go through Vite's base or `import.meta.env.BASE_URL`.
+
+**Task management**
+18. `TASKS.md` holds task status; `ROADMAP.md` holds scope and acceptance. Mark a task DONE only with verification evidence recorded in its `TASKS.md` row.
