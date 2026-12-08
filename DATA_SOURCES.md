@@ -84,11 +84,14 @@ DM Sans and Instrument Serif (SIL OFL, licence files in `public/fonts/`), Lucide
 - Inputs: `data/raw/vectors/*.osm|geojson`, `data/raw/dem/N40E029.tif`. Processing: `pipeline/*.py` with pinned `requirements.txt` (`numpy 2.5.5`, `overturemaps 2.1.1`, `pyproj 3.8.0`, `rasterio 1.5.2`, `shapely 2.2.0`).
 - Outputs: `public/data/vectors.json` (`meta.retrieved = 2026-12-08`) and `public/data/terrain.json` (`processedUTC = 2026-12-08T16:24Z`, tile hash recorded). `dist/data/*` and `.cache/verified-vectors.json` are identical copies (*computed* by byte comparison).
 - `prepare.py --verify-only` checks bbox/CRS match, a finite grid, terrain covering vectors, unique IDs, valid polygons inside the extent and provenance fields. It does **not** check accuracy.
+- `data/raw/` is git-ignored and not archived (open decision O11).
 - Not recorded anywhere: the OSM changeset or timestamp of the snapshot beyond the retrieval date, and checksums of the OSM and Overture raw files.
 
-## 6. Candidate sources for later work (all *unverified*: check licence, coverage and quality before adoption)
+## 6. Candidate sources for later work
+
+All *unverified*. None is approved: the owner decided to research alternatives first (`docs/PROJECT_DECISIONS.md` D5, O5, O6; task `ROADMAP.md` P2.1). Check licence (open-source, non-commercial, redistributable), coverage and quality before adoption, and record the research outcome here.
 
 - Higher-resolution or bare-earth terrain: other global DTMs (e.g. FABDEM, derived from Copernicus; its licence is believed to be non-commercial, *to verify*), or national/municipal LiDAR or contour data from Türkiye (availability unknown).
 - Building heights and floors: field survey or photo-based tagging of landmarks, a local OSM mapping drive, municipal zoning or 3D data (Gemlik Belediyesi), satellite-derived height datasets if any cover Türkiye. DSM minus DTM is only a coarse sanity check (30 m is too coarse for individual buildings).
-- Marine/ferry traffic: AIS or ferry timetables. This needs external APIs or keys, or must be baked into static data, to respect the "no API keys, offline" rule.
+- Marine/ferry traffic: AIS or ferry timetables. Runtime calls to external services are not allowed for geographic data (`docs/PROJECT_DECISIONS.md` §2), so any such data would have to be baked into static files.
 - Road detail: add `width`, `lanes`, `bridge` to OSM by mapping; street-level imagery projects (licence to verify).

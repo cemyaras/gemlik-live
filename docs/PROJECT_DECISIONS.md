@@ -1,0 +1,51 @@
+# PROJECT_DECISIONS.md — Gemlik Live
+
+Single source of truth for product decisions. Recorded 2026-12-08 from the project owner's approval. Agents must not contradict an approved decision or invent one: anything not listed as approved is either derived (a fact that follows from an approved decision) or **OPEN** (section 3).
+
+## 1. Approved decisions
+
+| ID | Topic | Decision |
+| --- | --- | --- |
+| D1 | Geographic scope | Entire Gemlik city center. Today's data covers only a 1.0 km² part of it (see DATA_SOURCES.md §1). |
+| D2 | Visual style | A balance between miniature aesthetics and realism. Existing identity (palette, cut-section base, typography, orthographic atlas camera) is preserved unless a later decision changes it. |
+| D3 | Platforms | Desktop and mobile web browsers. |
+| D4 | Purpose | Personal, non-commercial, open-source project. |
+| D5 | Building heights | Research alternative geographic data sources first, before relying on estimates or field surveys. Until a source is chosen, heights stay labelled "estimated". |
+| D6 | Languages | Turkish and English. |
+| D7 | Simulation | Simulated city activity combined with real weather and current local time. |
+| D8 | Priority | Balance geographic accuracy and visual quality. Neither is sacrificed wholesale for the other. |
+| D9 | Deployment | GitHub Pages (static hosting). |
+
+## 2. Policy: external services vs the offline principle
+
+The earlier rule "no external services, works offline after load" conflicts with real weather (D7). Resolution:
+
+1. **Geographic data and the core scene never depend on external services at runtime.** Terrain, buildings, roads, water, areas and the procedural simulation load only from same-origin static files and must render fully without any other network access.
+2. **Weather is the only approved exception, and it is future work (not implemented).** If added, it must be an optional, isolated layer on top of a complete scene.
+3. **Graceful degradation is mandatory.** If the weather source is unreachable, slow, rate-limited, returns invalid data or is blocked, the scene falls back to the existing weather-less rendering without blocking load, throwing visible errors or leaving partial state. Weather must never delay first render.
+4. **Honest labelling.** Real weather is shown as real, with its source and fetch time; when unavailable the UI says so or shows nothing, never fabricated "real" conditions. Simulated activity stays labelled simulated.
+5. **Privacy and secrets.** No API key may be committed. A static GitHub Pages client cannot keep a secret, so the provider choice (O8) must work without one or accept a public key by explicit decision.
+6. The existing API-key-free and offline-tolerant behaviour of everything else is unchanged.
+
+## 3. Open decisions (unresolved; do not assume an answer)
+
+| ID | Question | Notes |
+| --- | --- | --- |
+| O1 | Exact boundary of "entire Gemlik city center" (bbox or polygon, sea and hinterland included?) | Blocks pipeline scaling work and data volume estimates. |
+| O2 | What "balance between miniature and realism" means in concrete terms | Suggest reference screenshots and a short checklist when visual work starts. |
+| O3 | Supported browser/device matrix and performance targets (frame rate, load time, download size, memory) | No targets have been approved. No target numbers may be written into code or docs as requirements until decided. Baseline measurements (ROADMAP P0) come first. |
+| O4 | Code licence for the public repository | The GitHub repository is public and currently has no LICENSE file. Compatibility with ODbL data redistribution (README states the combined extract is ODbL 1.0) and Copernicus terms must be reviewed. Nothing here grants or assumes any permission. |
+| O5 | Acceptability of datasets whose licence restricts commercial use or redistribution | "Non-commercial" (D4) does not by itself settle open-source redistribution or share-alike compatibility. Decide per dataset after a licence check. |
+| O6 | Which building-height source to adopt after the D5 research, and whether manual tagging or field survey is an acceptable fallback | Research must finish first (ROADMAP P2.1). |
+| O7 | Default language, how it is chosen (browser setting, URL, toggle), and handling of OSM place names | |
+| O8 | Weather provider and scope: fields used, refresh interval, attribution, key handling, visual effects | Must satisfy section 2. Do not implement before decided. |
+| O9 | Meaning of "current local time": Gemlik local time (Türkiye, UTC+3) or the viewer's device time, and whether the manual time slider and day cycle stay | The app currently starts at a fixed 14:00 and uses Türkiye time; existing controls are working features that should be preserved unless decided otherwise. |
+| O10 | Data size and hosting budget on GitHub Pages | Hosting limits must be checked against current GitHub documentation; none are assumed here. |
+| O11 | How to archive `data/raw/` (OSM, Overture, DEM snapshots; git-ignored today) | Needed for reproducible rebuilds. |
+
+## 4. Derived constraints (facts that follow from the decisions)
+
+- GitHub Pages serves static files only: no server-side processing, no secret storage, no custom headers. All data is prebuilt by the pipeline and shipped in the repository build (workflow in `.github/workflows/deploy.yml`, base path in `vite.config.ts`; see README "Deploy to GitHub Pages").
+- Entire city center (D1) is larger than the current monolithic-JSON, main-thread approach was designed for (see ARCHITECTURE.md "Scalability limits").
+- Two languages (D6) mean all new user-visible text must be localisable; the UI is English-only today.
+- Mobile (D3) means the touch and coarse-pointer paths must be tested for every UI/rendering change.

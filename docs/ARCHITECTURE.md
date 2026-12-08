@@ -1,0 +1,91 @@
+# ARCHITECTURE.md — Gemlik Live
+
+Technical reference for source, pipeline and data. Read only the section you need. Product decisions are in `PROJECT_DECISIONS.md`; data provenance, licences and accuracy are in `DATA_SOURCES.md`; known bugs are in `PROJECT_STATUS.md`. Verified against the code on 2026-12-08 (Three.js 0.180.0, Vite 6, TypeScript 5.9, Python 3.12).
+
+## Contents
+
+1. Module map
+2. Runtime flow
+3. Coordinate system
+4. Data contract
+5. Rendering conventions
+6. Pipeline
+7. Build and deployment structure
+8. Scalability limits
+
+## 1. Module map
+
+```
+pipeline/            Python data build (network only when caches are empty)
+  vectors.py         OSM XML (API 0.6 bbox) + Overture buildings (pinned release) -> vectors.json
+  terrain.py         Copernicus GLO-30 COG -> 25 m metric grid -> terrain.json
+  prepare.py         runs both into a staging dir, validates, then promotes to public/data
+public/data/         vectors.json (~490 KB), terrain.json (~10 KB); tracked in git, served as static files
+src/
+  main.ts            DOM/UI wiring: layers, time slider, dialog, inspection card, locator canvas
+  dataset.ts         one shared Promise fetching both JSON files (uses import.meta.env.BASE_URL)
+  geography.ts       types, terrain height sampler, hash/RNG, triangulation, Triangles batcher, surface draping
+  scene.ts           renderer, camera, controls, lights, sun model, shadows, picking, render loop, City API
+  landscape.ts       terrain mesh, cut-section strata, coastline mask, areas, sea shader, procedural trees
+  buildings.ts       procedural walls/roofs/facade texture, spatial chunking, rooftop props
+  mobility.ts        road ribbons, instanced cars, boats
+  style.css          all UI styling
+index.html           static UI shell and data-sources dialog
+vite.config.ts       base path for GitHub Pages
+```
+
+## 2. Runtime flow
+
+`dataset` fetches both JSON files -> `createCity()` builds every mesh on the main thread -> a `requestAnimationFrame` loop renders continuously. No framework, state store, worker or tile streaming. The only runtime network access is same-origin fetching of those two files (policy: `PROJECT_DECISIONS.md` §2).
+
+`main.ts` owns the UI state (hour, layer switches) and drives the `City` API returned by `createCity`: `setHour`, `setLayer`, `zoom`, `reset`, `orientNorth`, and the currently unused `focus`/`dispose`. Layer keys wired between `main.ts` and `scene.ts`: `buildings, roads, parks, vegetation, water, boats, traffic` (`setLayer("shadows")` exists but is not exposed in the UI).
+
+## 3. Coordinate system
+
+- Source CRS WGS84 -> **EPSG:32635 (UTM 35N)**, then the projected centre of the bbox is subtracted. Scene units are **metres**.
+- **X = east, Y = up, Z = south** (Z = origin_northing − northing). North is `-Z`.
+- Axes follow the UTM **grid**, not true north. At Gemlik the grid convergence is about 1.4°, so the study-area outline is a slightly skewed parallelogram (`vectors.outline`, 5 points) and true north differs from `-Z` by about 1.4°. `orientNorth()` points to grid north; the sun azimuth in `scene.ts` is computed in true east/north and mapped straight onto X/Z without correction (issue G5).
+- Terrain grid: `terrain.x0/z0` are the scene coordinates of sample `[0,0]`, `dx/dz = 25`, row-major `elevations[j*width + i]`, z increasing southwards. `getHeight()` interpolates on the same triangle diagonal as the terrain mesh (`p,r,q` / `q,r,s`); keep these in sync or draped features float or sink.
+- Elevations are metres above EGM2008 (sea = 0). The sea surface is drawn at constant `y = 0.32` (visual choice, not data).
+- A single local origin is used. A much larger area will need a decision about origin handling (floating-point precision far from the origin).
+
+## 4. Data contract
+
+`vectors.json`: `bbox`, `origin`, `bounds` [xmin,zmin,xmax,zmax], `outline`, `buildings[]`, `roads[]`, `areas[]`, `water[]`, `trees[]`, `meta`.
+
+- Polygons are `rings: [[x,z]...][]` (ring 0 exterior, rest holes, closed, 2-decimal metres).
+- `buildings[]`: `id`, `rings`, `height`, `heightSource` (`mapped` | `estimated from mapped floors` | `estimated`), `source` (`OpenStreetMap` | `Overture Maps`), optional `name`, `roofShape`, `overtureId`, `provider`, `heightProvider`. IDs: `w<wayId>`, `r<relationId>`, or Overture UUID; clipped extra pieces get `/<n>`. **IDs seed colours and roofs, so they must stay stable**, otherwise every building changes look.
+- `roads[]`: `id`, `path` [[x,z]...], `kind` (OSM highway), `width`, `widthSource`, `oneway`, `access`, optional `name`.
+- `areas[].kind`: `park | grass | wood | pedestrian | pier | sand | water`. `water[]` is the sea polygon derived from the OSM coastline.
+- `trees[]` is read by `vegetation()` but empty in the current extract.
+- `terrain.json`: `width`, `height`, `x0`, `z0`, `dx`, `dz`, `elevations[]`, plus source, datum, credit, tile URL and SHA-256, processing note.
+
+A schema change must update, together: `pipeline/*.py` (including `validate`), the types in `src/geography.ts`, this section and `DATA_SOURCES.md`.
+
+## 5. Rendering conventions
+
+- One non-indexed `BufferGeometry` per chunk, built with the `Triangles` helper (per-vertex colour, flat normals via `computeVertexNormals`). Buildings are chunked in 160 m cells, walls and roofs separately; `userData.owners[faceIndex] -> Building` powers picking. Keep the owner arrays aligned with triangle order when editing `buildings.ts`.
+- Materials use `DoubleSide` and vertex colours. Walls share one 128 px canvas facade texture plus an emissive night texture. Repeated props use `InstancedMesh`.
+- Shadows: one directional light, `shadowMap.autoUpdate = false`. The map is refreshed only in `setHour` (solar angle change > 0.035 rad) and `setLayer`. Anything that moves and casts a shadow shows a stale shadow unless an update is requested (issue S1).
+- Camera: orthographic, home direction `(-0.61, 1.06, 1.14)`, zoom 0.48–15, pan clamped to the grid-aligned bounds. Pixel ratio capped at 1.75; shadow map 4096² (2048² on coarse pointers).
+- Time: `main.ts` advances the hour with `setInterval` (0.05 h per 150 ms while playing); `scene.ts` derives the sun from the **current real date** (declination, equation of time) and Türkiye time (UTC+3, meridian 45° E). The date is not exposed in the UI.
+- Procedural randomness is deterministic: seed from `hash(item.id)` (`geography.ts`), never `Math.random()`.
+- Draping: areas at +0.18 m, roads +0.27–0.66 m, pier ≥ 1.2 m, using the same `getHeight` as the terrain mesh.
+
+## 6. Pipeline
+
+- `prepare.py` builds into a staging directory inside `public/`, validates (`--verify-only` runs the same validation on existing files), then replaces `public/data/*.json`.
+- Inputs are cached in `data/raw/` (git-ignored) and never refreshed automatically; delete them to refetch. OSM is fetched with `curl` (subdividing the bbox on API limits); Overture via the `overturemaps` CLI at a pinned release; DEM via `curl` from the Copernicus AWS bucket.
+- OSM geometry wins; Overture records are matched by upstream OSM `record_id`, and non-OSM Overture footprints are added unless they overlap an OSM footprint by more than 10 % of the smaller area.
+- Height fallback: explicit `height` -> `building:levels`×3 m -> hash of ID giving 2–5 floors × 3.1 m.
+- Validation checks structure, IDs, geometry validity and extents. It does not check accuracy.
+
+## 7. Build and deployment structure
+
+- `npm run build` = `tsc --noEmit && vite build`. Output `dist/` is generated and git-ignored.
+- `vite.config.ts` sets `base: "/gemlik-live/"`. Vite rewrites the absolute `/mark.svg` and font URLs to the base (verified in the served HTML/CSS); data is fetched through `import.meta.env.BASE_URL`. Any new static asset must respect the base path.
+- `.github/workflows/deploy.yml` builds on push to `main` and deploys `dist/` via GitHub Pages. Current deployment status lives in `PROJECT_STATUS.md`; setup steps in README.
+
+## 8. Scalability limits
+
+Fine for about 1.8k buildings; not for the whole city center without changes: monolithic JSON and rings as nested arrays, all meshes generated on the main thread at startup, no tiles, LOD, workers or binary format, continuous rendering, one local origin. Planned work: `ROADMAP.md` P3 and P4.
