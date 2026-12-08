@@ -1,0 +1,454 @@
+"""Prepare mapped Gemlik features from OSM XML and Overture GeoJSON, in local metres."""
+
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+from pyproj import Transformer
+from shapely import STRtree, make_valid, transform
+from shapely.geometry import box, shape, LineString, Polygon, Point
+from shapely.ops import polygonize, unary_union
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_BBOX = (29.1481, 40.4265, 29.1599, 40.4355)
+RELEASE = "2026-11-18.0"
+WIDTHS = {
+    "secondary": 9,
+    "primary": 11,
+    "tertiary": 7,
+    "service": 3.8,
+    "footway": 2,
+    "steps": 1.6,
+    "pedestrian": 4,
+    "path": 1.5,
+    "cycleway": 2.5,
+}
+OSM = "https://api.openstreetmap.org/api/0.6"
+
+
+def fetch_xml(url, path):
+    if not path.exists():
+        tmp = path.with_suffix(".part")
+        download = subprocess.run(
+            [
+                "curl",
+                "--fail-with-body",
+                "-LsS",
+                "--retry",
+                "3",
+                "--max-time",
+                "180",
+                url,
+                "-o",
+                str(tmp),
+            ]
+        )
+        if download.returncode == 22 and tmp.exists():
+            details = tmp.read_text(errors="replace").lower()
+            if any(
+                marker in details
+                for marker in ("too many nodes", "too large", "maximum bbox")
+            ):
+                raise OverflowError("OSM map extract exceeds API limits")
+        download.check_returncode()
+        ET.parse(tmp)
+        tmp.replace(path)
+    return ET.parse(path).getroot()
+
+
+def read_map(bounds, cache, depth=0):
+    key = ",".join(map(str, bounds))
+    try:
+        return [fetch_xml(f"{OSM}/map?bbox={key}", cache / f"{key}.osm")]
+    except OverflowError:
+        if depth >= 8:
+            raise
+        # The OSM map service limits request area and node count; subdivide oversized extracts.
+        w, s, e, n = bounds
+        if e - w > n - s:
+            mid = (w + e) / 2
+            halves = [(w, s, mid, n), (mid, s, e, n)]
+        else:
+            mid = (s + n) / 2
+            halves = [(w, s, e, mid), (w, mid, e, n)]
+        return [doc for half in halves for doc in read_map(half, cache, depth + 1)]
+
+
+def overture(bounds, cache, release):
+    key = ",".join(map(str, bounds))
+    path = cache / f"buildings-{release}-{key}.geojson"
+    if not path.exists():
+        tmp = path.with_suffix(".part")
+        env = os.environ.copy()
+        if Path("/etc/ssl/cert.pem").exists():
+            env.setdefault("SSL_CERT_FILE", "/etc/ssl/cert.pem")
+        subprocess.run(
+            [
+                str(Path(sys.executable).with_name("overturemaps")),
+                "download",
+                f"--bbox={key}",
+                "-r",
+                release,
+                "-f",
+                "geojson",
+                "-t",
+                "building",
+                "-o",
+                str(tmp),
+            ],
+            env=env,
+            check=True,
+        )
+        json.loads(tmp.read_text())
+        tmp.replace(path)
+    return json.loads(path.read_text())["features"]
+
+
+def tags(elem):
+    return {t.get("k"): t.get("v") for t in elem.findall("tag")}
+
+
+def parts(geom, kind):
+    if geom.is_empty:
+        return
+    if geom.geom_type == kind:
+        yield geom
+    elif hasattr(geom, "geoms"):
+        for member in geom.geoms:
+            yield from parts(member, kind)
+
+
+def area_kind(t):
+    if t.get("man_made") == "pier":
+        return "pier"
+    if t.get("highway") == "pedestrian" and t.get("area") == "yes":
+        return "pedestrian"
+    if t.get("leisure") in ("park", "garden", "playground"):
+        return "park"
+    if t.get("natural") == "water":
+        return "water"
+    if (
+        t.get("landuse") in ("grass", "meadow", "village_green")
+        or t.get("natural") == "grassland"
+    ):
+        return "grass"
+    if t.get("landuse") == "forest" or t.get("natural") == "wood":
+        return "wood"
+    if t.get("natural") in ("sand", "beach"):
+        return "sand"
+
+
+def waters(bbox, coasts):
+    """OSM coastline is directed with sea on the right in geographic coordinates."""
+    lines = [
+        segment
+        for line in coasts
+        for segment in parts(line.intersection(bbox), "LineString")
+    ]
+    if not lines:
+        return []
+    cells = list(polygonize(unary_union([bbox.boundary, *lines])))
+    selected = set()
+    for line in lines:
+        for (ax, ay), (bx, by) in zip(line.coords, list(line.coords)[1:]):
+            dx, dy = bx - ax, by - ay
+            length = math.hypot(dx, dy)
+            if length == 0:
+                continue
+            probe = Point(
+                (ax + bx) / 2 + dy / length * 1e-8, (ay + by) / 2 - dx / length * 1e-8
+            )
+            selected.update(i for i, cell in enumerate(cells) if cell.contains(probe))
+    if len(cells) == 1 and selected:
+        raise ValueError("Coastline failed to divide this AOI. Inspect OSM continuity.")
+    return [cells[i] for i in sorted(selected)]
+
+
+def metres(value):
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(m|ft|\')?\s*", str(value or ""))
+    if match:
+        return float(match[1]) * (0.3048 if match[2] in ("ft", "'") else 1)
+
+
+def elevation(t, ref):
+    height = metres(t.get("height"))
+    if height and height > 0:
+        return round(height, 2), "mapped"
+    floors = metres(t.get("building:levels") or t.get("num_floors"))
+    if floors and floors > 0:
+        return round(3 * floors, 2), "estimated from mapped floors"
+    seed = int.from_bytes(hashlib.sha256(ref.encode()).digest()[:4], "big")
+    return 3.1 * (2 + seed % 4), "estimated"
+
+
+def prepare(bounds, cache, release):
+    w, s, e, n = bounds
+    if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
+        raise ValueError("Expected west,south,east,north")
+    aoi = box(*bounds)
+    origin = [(w + e) / 2, (s + n) / 2]
+    transformer = Transformer.from_crs(4326, 32635, always_xy=True)
+    ox, oy = transformer.transform(*origin)
+
+    def local(x, y, z=None):
+        east, north = transformer.transform(x, y)
+        return east - ox, oy - north
+
+    def metric(geom):
+        return transform(geom, local, interleaved=False)
+
+    def path(line):
+        return [[round(x, 2), round(z, 2)] for x, z in line.coords]
+
+    def rings(poly):
+        return [path(r) for r in [poly.exterior, *poly.interiors]]
+
+    cache.mkdir(parents=True, exist_ok=True)
+    nodes, ways, relations = {}, {}, {}
+
+    def ingest(doc):
+        for node in doc.findall("node"):
+            nodes[node.get("id")] = (
+                float(node.get("lon")),
+                float(node.get("lat")),
+                tags(node),
+            )
+        for way in doc.findall("way"):
+            ways[way.get("id")] = way
+        for relation in doc.findall("relation"):
+            relations[relation.get("id")] = relation
+
+    for doc in read_map(bounds, cache):
+        ingest(doc)
+    over = overture(bounds, cache, release)
+    relevant = [
+        r
+        for r in relations.values()
+        if tags(r).get("type") == "multipolygon"
+        and ("building" in tags(r) or area_kind(tags(r)))
+    ]
+    for rel in relevant:
+        if any(
+            m.get("type") == "way" and m.get("ref") not in ways
+            for m in rel.findall("member")
+        ):
+            rid = rel.get("id")
+            ingest(
+                fetch_xml(f"{OSM}/relation/{rid}/full", cache / f"relation-{rid}.osm")
+            )
+
+    def wayline(way):
+        return LineString([nodes[nd.get("ref")][:2] for nd in way.findall("nd")])
+
+    coast, buildings, building_geoms, roads, areas, trees = [], [], [], [], [], []
+    osm_refs = {}
+
+    def add_polygon(poly, t, ref, source, provider=None):
+        kind = area_kind(t)
+        if not t.get("building") and not kind:
+            return
+        clipped = make_valid(poly).intersection(aoi)
+        for i, piece in enumerate(parts(clipped, "Polygon")):
+            g = metric(piece)
+            if g.area < 0.05:
+                continue
+            rec = dict(id=ref if i == 0 else f"{ref}/{i}", rings=rings(g))
+            if t.get("name"):
+                rec["name"] = t["name"]
+            if t.get("building") and t["building"] != "no":
+                height, derivation = elevation(t, ref)
+                rec.update(
+                    height=round(height, 2), heightSource=derivation, source=source
+                )
+                if provider:
+                    rec["provider"] = provider
+                if t.get("roof:shape"):
+                    rec["roofShape"] = t["roof:shape"]
+                osm_refs.setdefault(ref, []).append(len(buildings))
+                buildings.append(rec)
+                building_geoms.append(g)
+            elif kind:
+                areas.append(dict(rec, kind=kind))
+
+    owned = set()
+    for rel in relevant:
+        groups = {"outer": [], "inner": []}
+        for m in rel.findall("member"):
+            role = m.get("role") or "outer"
+            if m.get("type") == "way" and role in groups:
+                groups[role].append(wayline(ways[m.get("ref")]))
+                owned.add(m.get("ref"))
+        outer = unary_union(list(polygonize(groups["outer"])))
+        inner = unary_union(list(polygonize(groups["inner"])))
+        add_polygon(
+            outer.difference(inner), tags(rel), "r" + rel.get("id"), "OpenStreetMap"
+        )
+
+    for key, way in ways.items():
+        t = tags(way)
+        if not t:
+            continue
+        line = wayline(way)
+        ref = "w" + key
+        if t.get("natural") == "coastline":
+            coast.append(line)
+        if line.is_ring and key not in owned:
+            add_polygon(Polygon(line), t, ref, "OpenStreetMap")
+        if (
+            "highway" in t
+            and t.get("area") != "yes"
+            and t["highway"] not in ("construction", "proposed")
+        ):
+            width = metres(t.get("width"))
+            for i, g in enumerate(parts(line.intersection(aoi), "LineString")):
+                rec = dict(
+                    id=f"{ref}/{i}",
+                    path=path(metric(g)),
+                    kind=t["highway"],
+                    width=width or WIDTHS.get(t["highway"], 5.2),
+                    widthSource="mapped" if width else "estimated",
+                    oneway=t.get("oneway", "no"),
+                    access=t.get("motor_vehicle", t.get("access", "yes")),
+                )
+                if t.get("name"):
+                    rec["name"] = t["name"]
+                roads.append(rec)
+
+    for key, (x, y, t) in nodes.items():
+        if t.get("natural") == "tree" and aoi.covers(Point(x, y)):
+            trees.append(dict(id="n" + key, point=[round(v, 2) for v in local(x, y)]))
+
+    # Prefer current OSM geometry. Where an upstream OSM identifier is available,
+    # reconcile attributes directly. For other providers reject overlapping footprints.
+    index = STRtree(building_geoms)
+    suppressed = matched = 0
+    for item in over:
+        p = item["properties"]
+        if p.get("is_underground"):
+            continue
+        sources = p.get("sources") or []
+        osm_ref = next(
+            (
+                a["record_id"].split("@")[0]
+                for a in sources
+                if a.get("dataset") == "OpenStreetMap" and a.get("record_id")
+            ),
+            None,
+        )
+        if osm_ref in osm_refs:
+            matched += 1
+            for j in osm_refs[osm_ref]:
+                b = buildings[j]
+                b["overtureId"] = item["id"]
+                if b["heightSource"] == "estimated" and (
+                    p.get("height") or p.get("num_floors")
+                ):
+                    b["height"], b["heightSource"] = elevation(p, item["id"])
+                    b["heightProvider"] = "Overture Maps"
+            continue
+        geo = make_valid(shape(item["geometry"])).intersection(aoi)
+        if geo.is_empty:
+            continue
+        g = metric(geo)
+        if any(
+            g.intersection(building_geoms[k]).area
+            > 0.1 * min(g.area, building_geoms[k].area)
+            for k in index.query(g)
+        ):
+            suppressed += 1
+            continue
+        add_polygon(
+            geo,
+            dict(
+                building="yes",
+                height=p.get("height"),
+                num_floors=p.get("num_floors"),
+                name=(p.get("names") or {}).get("primary"),
+            ),
+            item["id"],
+            "Overture Maps",
+            ", ".join(sorted({a["dataset"] for a in sources})),
+        )
+
+    sea = waters(aoi, coast)
+    water = [dict(id=f"coast/{i}", rings=rings(metric(g))) for i, g in enumerate(sea)]
+    outline = metric(aoi)
+    meta = dict(
+        crs="EPSG:32635",
+        retrieved=datetime.now(timezone.utc).date().isoformat(),
+        areaM2=round(outline.area),
+        seaM2=round(sum(metric(g).area for g in sea)),
+        overtureRelease=release,
+        overtureCandidates=len(over),
+        overtureMatchedOSM=matched,
+        overtureOverlapSuppressed=suppressed,
+        footprintSources=dict(Counter(b["source"] for b in buildings)),
+        heightSources=dict(Counter(b["heightSource"] for b in buildings)),
+        areaKinds=dict(Counter(a["kind"] for a in areas)),
+        roads=len(roads),
+        attribution="© OpenStreetMap contributors, Overture Maps Foundation and Microsoft. ODbL 1.0.",
+    )
+    return dict(
+        bbox=bounds,
+        origin=origin,
+        bounds=[round(v, 2) for v in outline.bounds],
+        outline=rings(outline)[0],
+        buildings=buildings,
+        roads=roads,
+        areas=areas,
+        water=water,
+        trees=trees,
+        meta=meta,
+    )
+
+
+def validate(data):
+    """Check the packed result after coordinate rounding, before replacing a previous build."""
+    boundary = Polygon(data["outline"]).buffer(0.05)
+    for layer in ("buildings", "roads", "areas", "water"):
+        ids = set()
+        for feature in data[layer]:
+            key = feature["id"]
+            if key in ids:
+                raise ValueError(f"Duplicate {layer} ID {key}")
+            ids.add(key)
+            if layer == "roads":
+                geometry = LineString(feature["path"])
+            else:
+                exterior, *holes = feature["rings"]
+                geometry = Polygon(exterior, holes)
+            if (
+                geometry.is_empty
+                or not geometry.is_valid
+                or not boundary.covers(geometry)
+            ):
+                raise ValueError(f"Invalid or out-of-bounds {layer} geometry {key}")
+    if not all(b["height"] > 0 and b["heightSource"] for b in data["buildings"]):
+        raise ValueError("Missing building height provenance")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--bbox", nargs=4, type=float, default=DEFAULT_BBOX)
+    cli.add_argument("--release", default=RELEASE)
+    cli.add_argument("--cache", type=Path, default=ROOT / "data/raw/vectors")
+    cli.add_argument("--output", type=Path, default=ROOT / "public/data/vectors.json")
+    args = cli.parse_args()
+    data = prepare(args.bbox, args.cache, args.release)
+    validate(data)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = args.output.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    )
+    tmp.replace(args.output)
+    print(json.dumps(data["meta"], indent=2))

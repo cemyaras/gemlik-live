@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#153f32" />
+    <meta
+      name="description"
+      content="Explore Gemlik, Bursa in an interactive miniature built from real geographic data."
+    />
+    <title>Gemlik Live · City atlas</title>
+    <link rel="icon" href="/mark.svg" />
+  </head>
+  <body>
+    <header class="mast">
+      <div class="brand">
+        <img src="/mark.svg" alt="" /><b>Gemlik Live</b
+        ><span class="brand-divider"></span
+        ><span class="atlas">City atlas</span>
+      </div>
+      <nav aria-label="Views">
+        <button id="explore" class="tab active">
+          <i data-icon="orbit"></i>Explorer</button
+        ><button id="sources" class="tab">
+          <i data-icon="database"></i>Data sources
+        </button>
+      </nav>
+      <div class="place"><i data-icon="map-pin"></i>Bursa, Türkiye</div>
+    </header>
+    <main>
+      <aside class="sidebar" id="sidebar">
+        <section class="intro">
+          <div class="kicker"><span></span> INTERACTIVE CITY MODEL</div>
+          <h1>Gemlik<span>.</span></h1>
+          <p>City center &amp; waterfront</p>
+          <div class="coords">40.4310° N &nbsp; / &nbsp; 29.1540° E</div>
+        </section>
+        <section class="panel">
+          <h2>
+            <i data-icon="sun"></i>Time of day <output id="clock">14:00</output>
+          </h2>
+          <input
+            id="hour"
+            aria-label="Local simulation time"
+            type="range"
+            min="0"
+            max="23.75"
+            step=".25"
+            value="14"
+          />
+          <div class="time-ends">
+            <span>00:00</span><span>12:00</span><span>24:00</span>
+          </div>
+          <div class="cycle">
+            <button id="cycle" aria-pressed="false">
+              <i data-icon="play"></i><span>Play day cycle</span>
+            </button>
+          </div>
+        </section>
+        <section class="panel">
+          <h2><i data-icon="layers-3"></i>Map layers</h2>
+          <div id="layers"></div>
+        </section>
+        <section class="panel guide">
+          <h2><i data-icon="mouse-pointer-2"></i>Navigation</h2>
+          <div><span>Orbit</span><kbd>Drag</kbd></div>
+          <div><span>Pan</span><kbd>Right drag</kbd></div>
+          <div><span>Zoom</span><kbd>Scroll / pinch</kbd></div>
+        </section>
+        <button id="credits" class="credits">
+          <i data-icon="info"></i> Model &amp; attribution
+        </button>
+      </aside>
+      <section class="stage" aria-label="Interactive map">
+        <canvas
+          id="city"
+          aria-label="3D model of Gemlik. Drag to orbit, right drag to pan, scroll or pinch to zoom. Use arrow keys to pan."
+        ></canvas>
+        <div class="stage-title"><span class="live-dot"></span>3D EXPLORER</div>
+        <button
+          id="mobileControls"
+          class="mobile-controls"
+          aria-expanded="false"
+        >
+          <i data-icon="sliders-horizontal"></i>Controls
+        </button>
+        <div class="tools">
+          <button title="Orient north" aria-label="Orient north" id="north">
+            <span>N</span><i data-icon="navigation-2"></i>
+          </button>
+          <div>
+            <button title="Zoom in" aria-label="Zoom in" id="plus">
+              <i data-icon="plus"></i></button
+            ><button title="Zoom out" aria-label="Zoom out" id="minus">
+              <i data-icon="minus"></i>
+            </button>
+          </div>
+          <button title="Reset view" aria-label="Reset view" id="reset">
+            <i data-icon="scan"></i>
+          </button>
+        </div>
+        <div id="status" role="status">Preparing city model…</div>
+        <div id="inspection" hidden></div>
+        <div class="locator">
+          <canvas
+            id="locator"
+            width="300"
+            height="176"
+            aria-label="Overview of the mapped area"
+          ></canvas
+          ><span><i data-icon="locate-fixed"></i> AREA OVERVIEW</span>
+        </div>
+        <div class="gesture">
+          <i data-icon="rotate-3d"></i> Drag to orbit<span></span
+          ><b class="pointer-hint">Scroll to zoom</b
+          ><b class="touch-hint">Pinch to zoom</b>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span><span class="foot-dot"></span> Gemlik, Bursa</span
+      ><span class="metric" id="coverage"></span
+      ><button id="footSources">OSM · Overture · Copernicus DEM</button>
+    </footer>
+    <dialog id="dataDialog">
+      <div class="dialog-head">
+        <div class="kicker">MODEL DOCUMENTATION</div>
+        <button class="close" aria-label="Close data sources">
+          <i data-icon="x"></i>
+        </button>
+      </div>
+      <h2>Data sources<span>.</span></h2>
+      <p class="lede">The geography behind the miniature.</p>
+      <div id="summary"></div>
+      <article>
+        <h3><span class="swatch mapped"></span>Mapped geography</h3>
+        <p>
+          Building footprints, street alignments and land use come from
+          geographic records. Source-reported heights retain their provenance.
+          Select a building to inspect its height.
+        </p>
+        <p>
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noopener"
+            >© OpenStreetMap contributors</a
+          >
+          ·
+          <a
+            href="https://docs.overturemaps.org/attribution/"
+            target="_blank"
+            rel="noopener"
+            >Overture Maps attribution</a
+          >
+        </p>
+      </article>
+      <article>
+        <h3><span class="swatch measured"></span>Measured surface</h3>
+        <p>
+          Copernicus GLO-30 supplies radar-derived surface elevations at
+          approximately 30 m spacing. Buildings and vegetation can influence
+          these values.
+        </p>
+        <a
+          href="https://registry.opendata.aws/copernicus-dem/"
+          target="_blank"
+          rel="noopener"
+          >Copernicus DEM source</a
+        >
+      </article>
+      <article>
+        <h3><span class="swatch estimated"></span>Estimated &amp; simulated</h3>
+        <p>
+          Missing heights, facade details, roof styling and untagged road widths
+          are estimates. Traffic, boats, water motion and decorative vegetation
+          are simulated.
+        </p>
+      </article>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

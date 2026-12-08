@@ -1,0 +1,94 @@
+# DATA_SOURCES.md — Gemlik Live
+
+Reviewed 2026-12-08 from the pipeline code, the processed files (`public/data/*.json`) and the cached raw OSM extract. Figures marked *computed* were measured on those files during the review; items marked *not verified* come from documentation or memory and must be checked before being relied on.
+
+## 1. Study area and coordinates
+
+| Item | Value |
+| --- | --- |
+| WGS84 bbox (W / S / E / N) | 29.1481 / 40.4265 / 29.1599 / 40.4355 |
+| Centre (origin) | 29.1540 E, 40.4310 N |
+| Projected area | 1,000,691 m² (about 1,025 m × 999 m) |
+| Sea inside bbox | 430,336 m² (43.0 %); land about 570,355 m² |
+| CRS | EPSG:32635 (UTM 35N) minus projected centre. Scene axes: X east, Y up, Z south, metres |
+| Scale factor at centre | about 1.00001 (negligible; *computed* from the transverse Mercator formula) |
+| Grid convergence | about 1.4° (*computed*; visible as the skew of `vectors.outline`). Scene "north" (`-Z`) is grid north, not true north |
+| Vertical datum | EGM2008 orthometric heights; sea level = 0 m |
+
+Coordinates are rounded to 0.01 m, which is irrelevant next to the real horizontal error (OSM digitisation, typically a few metres).
+
+## 2. Sources
+
+### 2.1 OpenStreetMap (primary vector source)
+
+- Retrieved 2026-12-08 via `https://api.openstreetmap.org/api/0.6/map?bbox=…` (single request; the code subdivides if API limits are hit), plus `relation/<id>/full` for multipolygons whose members fall outside the bbox (one: relation 18998059).
+- Raw cache: `data/raw/vectors/29.1481,40.4265,29.1599,40.4355.osm` (about 2.7 MB; 10,789 nodes, 2,043 ways, 32 relations; *computed*). **The cache is never refreshed automatically**; delete it to fetch a newer snapshot.
+- Licence: ODbL 1.0, © OpenStreetMap contributors.
+- Used: building polygons (ways and multipolygon relations); `highway` ways; area features (`leisure=park|garden|playground`, `landuse=grass|meadow|village_green|forest`, `natural=wood|grassland|sand|beach|water`, `man_made=pier`, `highway=pedestrian` with `area=yes`); `natural=coastline` (5 ways) for the sea polygon; `natural=tree` nodes (none in the extract); tags `height`, `building:levels`/`num_floors`, `roof:shape`, `width`, `oneway`, `motor_vehicle`/`access`, `name`.
+- Found in the extract (*computed*): 1,780 building ways (1,768 `yes`, 7 `school`, 5 `mosque`) and 3 multipolygon relations; **0 buildings carry `height`, `building:levels` or `roof:shape`**; 220 highway ways (134 residential, 29 footway, 25 secondary, 16 tertiary, 7 service, 5 steps, 2 pedestrian, 1 tertiary_link); 5 parks, 1 grass, 2 `natural=water`, 1 pier; 12 pharmacy nodes and 13 bus stops.
+- **Present in OSM but ignored by the pipeline:** `bridge=yes` (10 ways, `layer=1`), `tunnel=culvert` (1), `layer`, `surface`, `maxspeed`, `lanes`, `landuse=residential` (7), `amenity=parking|marketplace|place_of_worship|school`, `place=square`, `waterway=canal|ditch`, `shop=mall`, POI nodes (pharmacy, cafe, hotel, memorial, bus stops), `public_transport` platforms and stop positions, and the `building=mosque|school` type (so mosques render as ordinary buildings).
+
+### 2.2 Overture Maps buildings
+
+- Release pinned in code: `2026-11-18.0`; downloaded with the `overturemaps` 2.1.1 CLI (`building` type, GeoJSON). Raw cache: `data/raw/vectors/buildings-2026-11-18.0-<bbox>.geojson` (about 1 MB).
+- Licence: ODbL 1.0 as stated in the project README; attribution to the Overture Maps Foundation and its data providers, including Microsoft (*terms not re-verified in this review; check the Overture attribution page before redistributing*).
+- Result (*computed*): 1,810 candidate features; 1,780 matched to an OSM way by the upstream OSM `record_id` (Overture only contributes `overtureId`); **27 added** as new footprints (`provider: "Microsoft ML Buildings"`, median about 30 m², largest 1,278 m²); 0 suppressed by the overlap rule; 3 candidates dropped (underground or empty after clipping; *inferred*, not logged).
+- **No Overture record used here supplied a height or floor count**: `heightProvider` is absent on every building.
+
+### 2.3 Copernicus GLO-30 DEM
+
+- Tile `Copernicus_DSM_COG_10_N40_00_E029_00_DEM` from `https://copernicus-dem-30m.s3.amazonaws.com/` (AWS Open Data, 2021 release). SHA-256 `825c5cbb1dc27aca11a4229436490e6591d7e5fb646db6a45ce71c817d8eca96`, 3600 × 3600 px. Cache: `data/raw/dem/N40E029.tif`.
+- It is a **Digital Surface Model** (buildings and vegetation included), about 30 m native posting, orthometric EGM2008. Absolute vertical accuracy is metres, worse in urban and steep terrain (*exact figure not verified here*).
+- Processing: bilinear reprojection to a 43 × 43 UTM grid at 25 m spacing, covering x/z −525…525 m. The 25 m spacing is finer than the 30 m source, so it **adds no real detail**.
+- Result (*computed*): range 0.0–47.58 m; max grid slope 0.386 (about 21°); **786 of 1,849 samples are ≤ 0 m** (the sea surface, flat zeros). Land rises to the north and east.
+- Credit (must stay visible): "produced using Copernicus WorldDEM-30 © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under COPERNICUS by the European Union and ESA; all rights reserved."
+
+### 2.4 Bundled assets (not geographic)
+
+DM Sans and Instrument Serif (SIL OFL, licence files in `public/fonts/`), Lucide icons (ISC, `lucide-static`), visual inspiration credit to "Indiranagar, Live". No map tiles, imagery, photos or analytics.
+
+## 3. Lineage: real, estimated or procedural
+
+| Element | Status | Detail |
+| --- | --- | --- |
+| Building footprints (1,808 records) | **Real (mapped)** | 1,781 OSM, 27 Overture/Microsoft ML. Quality = OSM digitisation. 10 footprints are < 4 m² and 27 OSM footprints < 10 m² (sheds or clipping slivers; e.g. `r18998059` is a 13 m² triangle left by clipping at the SE edge). |
+| Building heights | **Estimated (100 %)** | All 1,808 use a feature-ID hash: 2–5 floors × 3.1 m = 6.2 / 9.3 / 12.4 / 15.5 m (about 25 % each). The real mismatch is unknown; a town centre likely has taller blocks. The code path for mapped `height` and `building:levels` (3 m per floor) exists but is unexercised. |
+| Roof shape and colour | **Procedural** | Gable along the longest edge for about 80 % of buildings (flat for 20 %, or when half-width > 23 m). `roof:shape` is read but only `flat` is honoured. Colours come from a fixed palette by ID hash. |
+| Facades, windows, night lighting | **Procedural** | One shared texture, one window bay per about 3.5 m, one floor per 3.1 m. Unrelated to any real facade. |
+| Rooftop props | **Procedural** | About 55 % of buildings with an edge > 7 m get a box, visible only when zoomed in. |
+| Street centrelines | **Real (mapped)** | 219 segments, 22.25 km, OSM geometry clipped to the bbox. |
+| Street widths | **Estimated (100 %)** | By class: secondary 9, primary 11, tertiary 7, service 3.8, footway 2, steps 1.6, pedestrian 4, path 1.5, cycleway 2.5 m; default 5.2 m for residential, living_street and links. No `width` tag exists in the extract. In the dense old town this is too wide (see PROJECT_STATUS). |
+| Road surface, markings, shoulders | **Procedural** | Colour by class; 0.62 m shoulders on both sides of non-pedestrian roads; dashed centre line on main roads ≥ 6 m wide. Bridges and culverts are drawn draped on the terrain. |
+| Coastline / sea polygon | **Real (mapped), coarse** | From 5 OSM coastline ways; a 38-vertex polygon. The sea plane at a constant 0.32 m is a visual choice. |
+| Parks, grass, pedestrian zone, pier | **Real (mapped)** | 5 parks, 1 grass (21.5k m² together), 1 pedestrian area, 1 pier (2,101 m²). Draped at +0.18 m (pier at least 1.2 m). |
+| Inland water (2 polygons) | **Real (mapped)** | Flat colour, not animated. Waterways (canal, ditch) are not drawn. |
+| Terrain | **Measured, coarse** | 25 m grid from a DSM. Contains building and canopy bias; flat zero over the sea; interpolated across the coastline. |
+| Trees | **Procedural** | OSM has no `natural=tree` nodes here. Instanced trees are scattered inside park, grass and wood polygons (every 13 m for parks, 24 m for grass, 9 m for wood) with fixed seed 140312. Not checked against buildings or paths inside those polygons. |
+| Cars | **Simulated** | At most 100 cars on non-service, non-pedestrian roads, speed 3.2–7.2 m/s, right-hand lane offset, direction from `oneway`. No relation to real traffic, signals or junctions. |
+| Boats | **Simulated** | Up to 12 boats placed randomly inside the sea polygon, moving ±3–11 m along a fixed heading. No relation to real vessels or ferry routes. |
+| Sun position | **Computed** | Real solar geometry for today's date at the centre, Türkiye time (UTC+3). Not corrected for grid convergence (about 1.4°). |
+| Sky, water look, lighting colours | **Art direction** | Hand-picked colours. |
+
+## 4. Known data limitations
+
+1. Heights are the main weakness: no building has a real height. Anything height-dependent (skyline, shadows, view corridors) is illustrative only.
+2. DSM terrain mixes in building and tree height; coastal cells are biased by interpolation between sea (0 m) and land. Building bases are taken at the footprint centroid.
+3. Roads ignore `bridge`, `layer`, `tunnel`, `lanes`, `surface` and `maxspeed`; there is no junction topology, sidewalk, crossing, parking or street furniture.
+4. The OSM snapshot is a single point in time (2026-12-08) and is cached without refresh. The Overture release is pinned.
+5. Footprints are clipped to the bbox, leaving partial buildings along the edges.
+6. No POI or landmark semantics (mosques, school, mall, pier) are used in rendering even though OSM tags them.
+7. Only 7 buildings have a name.
+
+## 5. Reproducibility
+
+- Inputs: `data/raw/vectors/*.osm|geojson`, `data/raw/dem/N40E029.tif`. Processing: `pipeline/*.py` with pinned `requirements.txt` (`numpy 2.5.5`, `overturemaps 2.1.1`, `pyproj 3.8.0`, `rasterio 1.5.2`, `shapely 2.2.0`).
+- Outputs: `public/data/vectors.json` (`meta.retrieved = 2026-12-08`) and `public/data/terrain.json` (`processedUTC = 2026-12-08T16:24Z`, tile hash recorded). `dist/data/*` and `.cache/verified-vectors.json` are identical copies (*computed* by byte comparison).
+- `prepare.py --verify-only` checks bbox/CRS match, a finite grid, terrain covering vectors, unique IDs, valid polygons inside the extent and provenance fields. It does **not** check accuracy.
+- Not recorded anywhere: the OSM changeset or timestamp of the snapshot beyond the retrieval date, and checksums of the OSM and Overture raw files.
+
+## 6. Candidate sources for later work (all *unverified*: check licence, coverage and quality before adoption)
+
+- Higher-resolution or bare-earth terrain: other global DTMs (e.g. FABDEM, derived from Copernicus; its licence is believed to be non-commercial, *to verify*), or national/municipal LiDAR or contour data from Türkiye (availability unknown).
+- Building heights and floors: field survey or photo-based tagging of landmarks, a local OSM mapping drive, municipal zoning or 3D data (Gemlik Belediyesi), satellite-derived height datasets if any cover Türkiye. DSM minus DTM is only a coarse sanity check (30 m is too coarse for individual buildings).
+- Marine/ferry traffic: AIS or ferry timetables. This needs external APIs or keys, or must be baked into static data, to respect the "no API keys, offline" rule.
+- Road detail: add `width`, `lanes`, `bridge` to OSM by mapping; street-level imagery projects (licence to verify).

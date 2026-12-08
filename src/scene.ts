@@ -1,0 +1,361 @@
+import * as T from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { architecture } from "./buildings";
+import { landscape, vegetation } from "./landscape";
+import { boats, streets, traffic } from "./mobility";
+import { bounds } from "./geography";
+import type { Building } from "./geography";
+import { dataset } from "./dataset";
+
+export type Inspection = { title: string; kind: string; details: string[] };
+export type City = {
+  setHour: (hour: number) => void;
+  setLayer: (key: string, shown: boolean) => void;
+  zoom: (factor: number) => void;
+  reset: () => void;
+  orientNorth: () => void;
+  focus: (where: "center" | "waterfront") => void;
+  dispose: () => void;
+};
+
+export async function createCity(
+  canvas: HTMLCanvasElement,
+  onInspect: (item: Inspection | null) => void,
+): Promise<City> {
+  const [v, t] = await dataset;
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    antialias: true,
+    alpha: false,
+    powerPreference: "high-performance",
+  });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.07;
+  const scene = new T.Scene(),
+    sky = new T.Color("#e3e9df");
+  scene.background = sky;
+  const camera = new T.OrthographicCamera(-700, 700, 600, -600, 1, 6500);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.12;
+  controls.screenSpacePanning = false;
+  controls.minZoom = 0.48;
+  controls.maxZoom = 15;
+  controls.maxPolarAngle = Math.PI * 0.467;
+  controls.minPolarAngle = 0.075;
+  controls.keyPanSpeed = 28;
+  canvas.tabIndex = 0;
+  controls.listenToKeyEvents(canvas);
+  const ambient = new T.HemisphereLight("#fff3db", "#879a83", 1.52),
+    sun = new T.DirectionalLight("#fff1ce", 2.45);
+  scene.add(ambient, sun, sun.target);
+  sun.castShadow = true;
+  const land = landscape(v, t),
+    build = architecture(v.buildings, land.height),
+    trees = vegetation(v, land.height);
+  const roads = streets(v.roads, land.height),
+    cars = traffic(v.roads, land.height),
+    fleet = boats(v);
+  scene.add(
+    land.ground,
+    land.parks,
+    land.water,
+    build.group,
+    trees,
+    roads,
+    cars.group,
+    fleet.group,
+  );
+  const [x0, z0, x1, z1] = v.bounds,
+    extent = Math.max(x1 - x0, z1 - z0),
+    cx = (x0 + x1) / 2,
+    cz = (z0 + z1) / 2,
+    midHeight = land.height(cx, cz);
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = extent * 5;
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -extent * 0.78;
+  sun.shadow.camera.right = sun.shadow.camera.top = extent * 0.78;
+  sun.shadow.mapSize.setScalar(
+    Math.min(
+      renderer.capabilities.maxTextureSize,
+      matchMedia("(pointer: coarse)").matches ? 2048 : 4096,
+    ),
+  );
+  sun.shadow.bias = -0.00017;
+  sun.shadow.normalBias = 0.3;
+  const bed = new T.Mesh(
+    new T.PlaneGeometry(extent * 12, extent * 12),
+    new T.ShadowMaterial({ color: "#446354", opacity: 0.18 }),
+  );
+  bed.rotation.x = -Math.PI / 2;
+  bed.position.y = land.bottom - 0.5;
+  bed.receiveShadow = true;
+  scene.add(bed);
+  // A feathered contact shadow grounds the cut section at this viewing scale.
+  const shadow = document.createElement("canvas");
+  shadow.width = shadow.height = 256;
+  const sc = shadow.getContext("2d")!;
+  sc.filter = "blur(6px)";
+  sc.fillStyle = "rgba(42,62,46,.22)";
+  sc.fillRect(13, 13, 230, 230);
+  const contact = new T.Mesh(
+    new T.PlaneGeometry((x1 - x0) * 1.11, (z1 - z0) * 1.11),
+    new T.MeshBasicMaterial({
+      map: new T.CanvasTexture(shadow),
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+    }),
+  );
+  contact.rotation.x = -Math.PI / 2;
+  contact.position.set(cx, bed.position.y + 0.08, cz);
+  scene.add(contact);
+  const defaultTarget = new T.Vector3(cx, midHeight, cz),
+    direction = new T.Vector3(-0.61, 1.06, 1.14).normalize();
+  let fitWidth = 0,
+    fitHeight = 0;
+  const home = () => {
+    controls.target.copy(defaultTarget);
+    camera.position.copy(defaultTarget).addScaledVector(direction, extent * 2);
+    camera.zoom =
+      canvas.clientWidth < 640 && canvas.clientHeight > canvas.clientWidth
+        ? 1.55
+        : 1;
+    camera.updateProjectionMatrix();
+    controls.update();
+  };
+  home();
+  function resize() {
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    const aspect = w / h;
+    // Project the four actual map corners in the home orientation to fit either screen axis.
+    const right = new T.Vector3(direction.z, 0, -direction.x).normalize(),
+      up = direction.clone().cross(right);
+    let maxX = 0,
+      maxY = 0;
+    for (const x of [x0, x1])
+      for (const z of [z0, z1]) {
+        const q = new T.Vector3(x - cx, 0, z - cz);
+        maxX = Math.max(maxX, Math.abs(q.dot(right)));
+        maxY = Math.max(maxY, Math.abs(q.dot(up)));
+      }
+    fitHeight = Math.max((maxY + 48) * 2.15, (maxX * 2.15) / aspect);
+    fitWidth = fitHeight * aspect;
+    camera.left = -fitWidth / 2;
+    camera.right = fitWidth / 2;
+    camera.top = fitHeight / 2;
+    camera.bottom = -fitHeight / 2;
+    camera.updateProjectionMatrix();
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  resize();
+  const layers: Record<string, T.Object3D> = {
+    buildings: build.group,
+    roads,
+    vegetation: trees,
+    traffic: cars.group,
+    water: land.water,
+    boats: fleet.group,
+    parks: land.parks,
+  };
+  const date = new Date(),
+    day =
+      (Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) -
+        Date.UTC(date.getFullYear(), 0, 0)) /
+      86400000;
+  const lat = T.MathUtils.degToRad(v.origin[1]),
+    decl = 0.4091 * Math.sin((2 * Math.PI * (day - 81)) / 365.25);
+  const B = (2 * Math.PI * (day - 81)) / 364,
+    eq = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);
+  const dusk = new T.Color("#f5ba82"),
+    noon = new T.Color("#fff1d6"),
+    night = new T.Color("#293e46"),
+    daySky = new T.Color("#e3e9df"),
+    horizon = new T.Color("#dec9b3");
+  let lastShadowAngle = NaN;
+  function setHour(hour: number) {
+    const angle =
+      ((hour - 12 + (v.origin[0] - 45) / 15 + eq / 60) * Math.PI) / 12;
+    const east = -Math.cos(decl) * Math.sin(angle),
+      north =
+        Math.cos(lat) * Math.sin(decl) -
+        Math.sin(lat) * Math.cos(decl) * Math.cos(angle);
+    const vertical =
+      Math.sin(lat) * Math.sin(decl) +
+      Math.cos(lat) * Math.cos(decl) * Math.cos(angle);
+    const daytime = T.MathUtils.smoothstep(vertical, -0.13, 0.2),
+      warm = T.MathUtils.smoothstep(vertical, 0.015, 0.59);
+    sun.position.set(
+      cx + east * extent * 1.8,
+      Math.max(0.02, vertical) * extent * 1.8,
+      cz - north * extent * 1.8,
+    );
+    sun.target.position.set(cx, midHeight, cz);
+    sun.intensity =
+      (1.75 + warm * 0.95) * T.MathUtils.smoothstep(vertical, -0.02, 0.13);
+    bed.visible = vertical > 0.005;
+    bed.material.opacity = 0.18 * T.MathUtils.smoothstep(vertical, 0.005, 0.16);
+    sun.color.copy(dusk).lerp(noon, warm);
+    ambient.intensity = 0.28 + 1.27 * daytime;
+    ambient.color.set("#bbd6e8").lerp(noon, daytime * 0.82);
+    sky
+      .copy(night)
+      .lerp(horizon, daytime)
+      .lerp(daySky, T.MathUtils.smoothstep(vertical, 0.02, 0.28));
+    land.uniforms.daylight.value = daytime;
+    build.walls.emissiveIntensity = 0.52 * (1 - daytime);
+    if (
+      !Number.isFinite(lastShadowAngle) ||
+      Math.abs(lastShadowAngle - angle) > 0.035
+    ) {
+      renderer.shadowMap.needsUpdate = true;
+      lastShadowAngle = angle;
+    }
+  }
+  setHour(14);
+  let downX = 0,
+    downY = 0,
+    dragged = false;
+  const down = (e: PointerEvent) => {
+    downX = e.clientX;
+    downY = e.clientY;
+    dragged = !e.isPrimary;
+    canvas.focus({ preventScroll: true });
+  };
+  const move = (e: PointerEvent) => {
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) dragged = true;
+  };
+  const ray = new T.Raycaster();
+  const up = (e: PointerEvent) => {
+    if (dragged || e.button !== 0 || !e.isPrimary || !build.group.visible)
+      return;
+    const r = canvas.getBoundingClientRect();
+    ray.setFromCamera(
+      new T.Vector2(
+        ((e.clientX - r.left) / r.width) * 2 - 1,
+        1 - ((e.clientY - r.top) / r.height) * 2,
+      ),
+      camera,
+    );
+    const hit = ray.intersectObjects(
+      build.group.children.filter((m) => m.userData.owners),
+      false,
+    )[0];
+    if (!hit || hit.faceIndex == null) {
+      onInspect(null);
+      return;
+    }
+    const item = hit.object.userData.owners[hit.faceIndex] as Building;
+    const provenance = item.heightSource.replace(/[_-]/g, " ");
+    onInspect({
+      title: item.name || "Building",
+      kind: "Building footprint",
+      details: [
+        item.source + " · " + item.id,
+        item.height.toFixed(1) + " m · " + provenance + " height",
+        "Procedural roof and facade",
+      ],
+    });
+  };
+  canvas.addEventListener("pointerdown", down);
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerup", up);
+  let elapsed = 0,
+    prev = performance.now(),
+    frame = 0;
+  const tick = (now: number) => {
+    frame = requestAnimationFrame(tick);
+    const dt = Math.min(0.15, Math.max(0, (now - prev) / 1000));
+    prev = now;
+    if (document.hidden) return;
+    elapsed += dt;
+    controls.update();
+    // Bound panning by translating the camera with the orbit target.
+    const xx = T.MathUtils.clamp(controls.target.x, x0, x1),
+      zz = T.MathUtils.clamp(controls.target.z, z0, z1);
+    camera.position.x += xx - controls.target.x;
+    camera.position.z += zz - controls.target.z;
+    controls.target.x = xx;
+    controls.target.z = zz;
+    build.roofDetails.visible = camera.zoom > 1.25;
+    if (cars.group.visible) cars.update(dt);
+    if (fleet.group.visible) fleet.update(elapsed);
+    land.uniforms.uTime.value = elapsed;
+    renderer.render(scene, camera);
+  };
+  frame = requestAnimationFrame(tick);
+  return {
+    setHour,
+    setLayer: (key, shown) => {
+      if (key === "shadows") sun.castShadow = shown;
+      else if (layers[key]) layers[key].visible = shown;
+      renderer.shadowMap.needsUpdate = true;
+    },
+    zoom: (factor) => {
+      camera.zoom = T.MathUtils.clamp(
+        camera.zoom * factor,
+        controls.minZoom,
+        controls.maxZoom,
+      );
+      camera.updateProjectionMatrix();
+    },
+    reset: home,
+    orientNorth: () => {
+      const d = camera.position.clone().sub(controls.target);
+      camera.position.set(
+        controls.target.x,
+        camera.position.y,
+        controls.target.z + Math.hypot(d.x, d.z),
+      );
+      controls.update();
+    },
+    focus: (where) => {
+      home();
+      if (where === "waterfront" && v.water.length) {
+        const [, b, r, h] = bounds(v.water[0].rings[0]);
+        const next = new T.Vector3(r, land.height(r, (h + b) / 2), (h + b) / 2);
+        camera.position.add(next.clone().sub(controls.target));
+        controls.target.copy(next);
+      }
+      camera.zoom = 1.8;
+      camera.updateProjectionMatrix();
+      controls.update();
+    },
+    dispose: () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      controls.dispose();
+      canvas.removeEventListener("pointerdown", down);
+      canvas.removeEventListener("pointermove", move);
+      canvas.removeEventListener("pointerup", up);
+      const materials = new Set<T.Material>(),
+        textures = new Set<T.Texture>();
+      scene.traverse((o) => {
+        if (o instanceof T.Mesh) {
+          o.geometry.dispose();
+          for (const m of Array.isArray(o.material) ? o.material : [o.material])
+            materials.add(m);
+          if (o instanceof T.InstancedMesh) o.dispose();
+        }
+      });
+      for (const m of materials) {
+        for (const value of Object.values(m))
+          if (value instanceof T.Texture) textures.add(value);
+        m.dispose();
+      }
+      for (const texture of textures) texture.dispose();
+      land.uniforms.shore.value.dispose();
+      sun.shadow.dispose();
+      renderer.dispose();
+    },
+  };
+}
