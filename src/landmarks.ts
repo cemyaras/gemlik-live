@@ -89,15 +89,19 @@ export function mosqueDetails(items: Building[], height: Height) {
         z = p[1] + ((cz - p[1]) / d) * 1,
         y0 = Math.min(height(x, z), base) - 0.5,
         H = Math.max(item.height + 7, 20 + rand() * 7) + (base - y0); // estimated total height above its foot
-      const wall = "#ece3cf",
-        cap = "#8e9996";
-      put(parts.cyl, x, y0 + 2, z, 1.55, 4, 1.55, wall); // square-ish base, drawn round
-      put(parts.cyl, x, y0 + H * 0.34, z, 0.9, H * 0.68, 0.9, wall); // shaft
-      put(parts.cyl, x, y0 + H * 0.68 + 0.15, z, 1.5, 0.3, 1.5, "#d6cbb2"); // balcony slab
-      put(parts.cyl, x, y0 + H * 0.68 + 0.6, z, 1.25, 0.6, 1.25, wall); // balcony parapet
-      put(parts.cyl, x, y0 + H * 0.68 + 0.9 + (H * 0.9 - H * 0.68) / 2, z, 0.68, H * 0.9 - H * 0.68, 0.68, wall); // upper shaft
-      put(parts.cone, x, y0 + H * 0.9 + 1.6, z, 0.92, 3.2, 0.92, cap); // pointed cap
-      put(parts.cyl, x, y0 + H * 0.9 + 3.6, z, 0.07, 1.2, 0.07, "#c9a85a"); // finial
+      const wall = "#f3ecdb",
+        cap = "#8e9996",
+        trim = "#c8b896";
+      put(parts.cyl, x, y0 + 2.25, z, 1.95, 4.5, 1.95, wall); // square-ish base, drawn round
+      put(parts.cyl, x, y0 + H * 0.34, z, 1.15, H * 0.68, 1.15, wall); // shaft
+      put(parts.cyl, x, y0 + H * 0.68 - 0.2, z, 1.45, 0.4, 1.45, trim); // corbel band under the balcony
+      put(parts.cyl, x, y0 + H * 0.68 + 0.25, z, 2.15, 0.5, 2.15, trim); // balcony (serefe) slab, wider than shaft
+      put(parts.cyl, x, y0 + H * 0.68 + 0.95, z, 1.8, 0.9, 1.8, wall); // balcony parapet
+      put(parts.cyl, x, y0 + H * 0.68 + 1.5, z, 2.0, 0.2, 2.0, trim); // parapet rim
+      put(parts.cyl, x, y0 + H * 0.68 + 1.6 + (H * 0.9 - H * 0.68) / 2, z, 0.88, H * 0.9 - H * 0.68, 0.88, wall); // upper shaft
+      put(parts.cyl, x, y0 + H * 0.9 + 1.7, z, 1.05, 0.3, 1.05, trim); // cap collar
+      put(parts.cone, x, y0 + H * 0.9 + 3.5, z, 1.2, 3.8, 1.2, cap); // conical cap
+      put(parts.cyl, x, y0 + H * 0.9 + 6, z, 0.12, 1.6, 0.12, "#c9a85a"); // finial
     }
   }
   const mat = new T.MeshStandardMaterial({ roughness: 0.78 });
@@ -207,6 +211,7 @@ export function pierDetail(a: Area, height: Height) {
     piles: T.Matrix4[] = [],
     boxes: { m: T.Matrix4; c: T.Color }[] = [],
     o = new T.Object3D(),
+    headWood = new T.Color("#8f7a5c"),
     wood = new T.Color("#6d5a41"),
     rail = new T.Color("#c9b894");
   const overWater = (p: Point) => height(p[0], p[1]) < 0.8;
@@ -222,7 +227,7 @@ export function pierDetail(a: Area, height: Height) {
       q = ring[(i + 1) % ring.length],
       len = Math.hypot(q[0] - p[0], q[1] - p[1]);
     if (len < 0.5) continue;
-    const n = Math.max(1, Math.round(len / 3)),
+    const n = Math.max(1, Math.round(len / 2.5)),
       yaw = -Math.atan2(q[1] - p[1], q[0] - p[0]);
     for (let k = 0; k <= n; k++) {
       const t = k / n,
@@ -230,20 +235,55 @@ export function pierDetail(a: Area, height: Height) {
       if (!overWater(pt)) continue;
       const y = deckY(pt),
         top = y - 0.15 + rand() * 0.12;
-      o.position.set(pt[0], (top - 2.2) / 2 + 0.0, pt[1]);
-      o.scale.set(0.24, top + 2.2, 0.24);
+      o.position.set(pt[0], (top - 2.4) / 2, pt[1]);
+      o.scale.set(0.4, top + 2.4, 0.4);
       o.rotation.set(0, 0, 0);
       o.updateMatrix();
       piles.push(o.matrix.clone());
-      box(pt[0], y + 0.5, pt[1], 0.1, 1, 0.1, 0, rail); // railing post
+      box(pt[0], y + 0.55, pt[1], 0.16, 1.1, 0.16, 0, rail); // railing post
       if (k < n) {
         const t2 = (k + 1) / n,
           mx = p[0] + (q[0] - p[0]) * ((t + t2) / 2),
           mz = p[1] + (q[1] - p[1]) * ((t + t2) / 2);
         if (overWater([mx, mz]))
-          box(mx, y + 0.98, mz, len / n, 0.07, 0.08, yaw, rail); // handrail
+          {
+          box(mx, y + 1.08, mz, len / n, 0.12, 0.14, yaw, rail); // handrail
+          box(mx, y + 0.6, mz, len / n, 0.06, 0.06, yaw, rail); // mid rail
+        }
       }
     }
+  }
+  // Estimated end head (T-end): the outline vertex farthest from the land side, with a wider platform on piles.
+  const wet = ring.filter(overWater);
+  if (wet.length) {
+    const lx = ring.filter((p) => !overWater(p)),
+      src = lx.length ? lx : ring,
+      lcx = src.reduce((s, p) => s + p[0], 0) / src.length,
+      lcz = src.reduce((s, p) => s + p[1], 0) / src.length,
+      tip = wet.reduce((b, p) => (Math.hypot(p[0] - lcx, p[1] - lcz) > Math.hypot(b[0] - lcx, b[1] - lcz) ? p : b)),
+      d = Math.hypot(tip[0] - lcx, tip[1] - lcz) || 1,
+      dx = (tip[0] - lcx) / d,
+      dz = (tip[1] - lcz) / d,
+      yaw = -Math.atan2(dz, dx),
+      hx = tip[0] - dx * 1.5,
+      hz = tip[1] - dz * 1.5,
+      hy = deckY(tip),
+      nx = -dz,
+      nz = dx;
+    box(hx, hy - 0.2, hz, 6, 0.4, 9, yaw, headWood); // head platform, 6 m along x 9 m across
+    box(hx, hy - 0.02, hz, 5.7, 0.04, 8.7, yaw, new T.Color("#b49b76")); // plank top
+    for (const [u, w] of [[-2.6, -4], [-2.6, 4], [2.6, -4], [2.6, 4], [0, -4], [0, 4]]) {
+      const px = hx + dx * u + nx * w,
+        pz = hz + dz * u + nz * w;
+      o.position.set(px, (hy - 0.4 - 2.4) / 2, pz);
+      o.scale.set(0.5, hy - 0.4 + 2.4, 0.5);
+      o.rotation.set(0, 0, 0);
+      o.updateMatrix();
+      piles.push(o.matrix.clone());
+    }
+    for (const w of [-4.4, 4.4])
+      box(hx + dx * 2.7 + nx * w, hy + 0.55, hz + dz * 2.7 + nz * w, 0.16, 1.1, 0.16, 0, rail);
+    box(hx + dx * 2.85, hy + 1.08, hz + dz * 2.85, 0.14, 0.12, 8.8, yaw, rail); // end handrail
   }
   const pileMesh = new T.InstancedMesh(new T.CylinderGeometry(0.5, 0.5, 1, 7), new T.MeshStandardMaterial({ color: wood, roughness: 0.95 }), Math.max(1, piles.length));
   piles.forEach((m, i) => pileMesh.setMatrixAt(i, m));

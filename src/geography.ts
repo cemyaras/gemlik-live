@@ -212,3 +212,21 @@ export function surface(
   }
   for (const [a, b, c] of faces) triangle(points[a], points[b], points[c], 0);
 }
+
+// Shared GLSL value noise for procedural surface detail (walls, roofs, ground). No textures: evaluated in the fragment
+// shader, so it costs no texture memory or transfer. `dt*` prefix avoids clashes with three.js shader chunks.
+export const DETAIL_GLSL = `
+float dtHash(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+float dtNoise(vec2 p) {
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3. - 2. * f);
+	return mix(mix(dtHash(i), dtHash(i + vec2(1., 0.)), f.x), mix(dtHash(i + vec2(0., 1.)), dtHash(i + vec2(1., 1.)), f.x), f.y);
+}
+float dtFbm(vec2 p) {
+	return .5 * dtNoise(p) + .25 * dtNoise(p * 2.03 + 7.1) + .125 * dtNoise(p * 4.1 + 3.7);
+}
+`;

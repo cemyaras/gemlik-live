@@ -8,6 +8,7 @@ import {
   random,
   hash,
   bounds,
+  DETAIL_GLSL,
 } from "./geography";
 import type { Building, Point, Height, Terrain, Vectors } from "./geography";
 import { pierDetail } from "./landmarks";
@@ -18,6 +19,46 @@ const vertexMat = () =>
     side: T.DoubleSide,
     roughness: 0.96,
   });
+
+const vec3 = (hex: string) => {
+  const c = new T.Color(hex);
+  return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
+};
+// Procedural ground tone in the fragment shader (no texture). Mode "soil": the terrain mesh blends a beach sand ripple,
+// an inland dry-grass/earth tone and steep-slope rock by elevation, slope and noise. Mode "areas": parks, grass,
+// sand and paving get low-frequency patchy tone plus fine grain. Estimated look only; the mapped data is unchanged.
+function groundDetail(mat: T.MeshStandardMaterial, mode: "soil" | "areas") {
+  mat.customProgramCacheKey = () => "ground-" + mode;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      "void main() {",
+      "varying vec3 vWP;\nvarying vec3 vWN;\nvoid main() {\n\tvWP = position;\n\tvWN = normal;",
+    );
+    const soil = `
+		float gSlope = 1. - abs(normalize(vWN).y);
+		float gLow = dtFbm(vWP.xz * .045);
+		float gGrass = smoothstep(2.5, 10., vWP.y + (gLow - .5) * 8.) * (1. - smoothstep(.12, .3, gSlope));
+		float gRock = smoothstep(.1, .3, gSlope + (gLow - .5) * .12);
+		float gBeach = 1. - smoothstep(.8, 3., vWP.y + (gLow - .5) * 2.);
+		vec3 gCol = diffuseColor.rgb;
+		gCol = mix(gCol, ${vec3("#b9b283")}, gGrass * .6);
+		gCol = mix(gCol, ${vec3("#9d9380")}, gRock * .7);
+		gCol *= 1. + (gLow - .5) * .22 + (dtNoise(vWP.xz * 1.8) - .5) * .12 * gFade + gBeach * (dtNoise(vec2(vWP.x * .6 + vWP.z * .25, vWP.z * 1.4)) - .5) * .1;
+		diffuseColor.rgb = gCol;`;
+    const areas = `
+		float gM = dtNoise(vWP.xz * .03);
+		vec3 gCol = diffuseColor.rgb * (.88 + .24 * dtFbm(vWP.xz * .09 + 5.) + (dtNoise(vWP.xz * 2.6) - .5) * .1 * gFade);
+		gCol *= vec3(1. + .06 * (gM - .5), 1., 1. - .08 * (gM - .5));
+		diffuseColor.rgb = gCol;`;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", `varying vec3 vWP;\nvarying vec3 vWN;\n${DETAIL_GLSL}\nvoid main() {`)
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>\n\t{\n\t\tfloat gFade = 1. - smoothstep(.1, .35, length(fwidth(vWP.xz)));${mode === "soil" ? soil : areas}\n\t}`,
+      );
+  };
+  return mat;
+}
 
 function clip(subject: Point[], a: Point, b: Point, sign: number) {
   const result: Point[] = [];
@@ -130,7 +171,7 @@ export function landscape(v: Vectors, t: Terrain) {
       });
     ctx.fill("evenodd");
   }
-  const landMaterial = vertexMat();
+  const landMaterial = groundDetail(vertexMat(), "soil");
   landMaterial.alphaMap = new T.CanvasTexture(mask);
   landMaterial.alphaTest = 0.49;
   ground.add(soil.mesh(landMaterial));
@@ -183,7 +224,7 @@ export function landscape(v: Vectors, t: Terrain) {
     const h: Height = (x, z) => height(x, z) + 0.18;
     surface(a.rings, h, areas, layers[a.kind ?? "grass"] ?? "#a9b98d");
   }
-  if (areas.positions.length) parks.add(areas.mesh(vertexMat()));
+  if (areas.positions.length) parks.add(areas.mesh(groundDetail(vertexMat(), "areas")));
   const sea = new Triangles(),
     base = new T.Color("#ffffff");
   for (const w of v.water) {

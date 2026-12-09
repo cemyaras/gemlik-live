@@ -1,5 +1,5 @@
 import * as T from "three";
-import { bounds, hash, random, Triangles, triangulate } from "./geography";
+import { bounds, DETAIL_GLSL, hash, random, Triangles, triangulate } from "./geography";
 import type { Building, Height, Point } from "./geography";
 
 // Facade atlas: STYLES columns x 2 rows of 128 px tiles (one 3.5 m bay x one 3.1 m floor each). The canvas top row is
@@ -168,12 +168,12 @@ export function architecture(items: Building[], height: Height) {
   walls.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace(
       "void main() {",
-      "attribute float lit;\nvarying float vLit;\nflat varying float vStyle;\nvoid main() {\n\tvStyle = floor(lit);\n\tvLit = lit - vStyle;",
+      "attribute float lit;\nvarying float vLit;\nflat varying float vStyle;\nflat varying float vFloors;\nvoid main() {\n\tfloat gPack = floor(lit);\n\tvFloors = floor(gPack / 8.);\n\tvStyle = gPack - vFloors * 8.;\n\tvLit = lit - gPack;",
     );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "void main() {",
-        "varying float vLit;\nflat varying float vStyle;\nvoid main() {",
+        `varying float vLit;\nflat varying float vStyle;\nflat varying float vFloors;\n${DETAIL_GLSL}\nvoid main() {`,
       )
       .replace(
         "#include <map_fragment>",
@@ -182,7 +182,18 @@ export function architecture(items: Building[], height: Height) {
 	vec2 gAtlas = vec2((vStyle + gFract.x) / ${STYLES}., (floor(vMapUv.y) < 1. ? 0. : .5) + gFract.y * .5);
 	vec2 gDx = dFdx(vMapUv) * vec2(1. / ${STYLES}., .5), gDy = dFdy(vMapUv) * vec2(1. / ${STYLES}., .5);
 	float gHash = fract(sin(dot(floor(vMapUv) + vLit * 53., vec2(12.9898, 78.233))) * 43758.5453);
-	diffuseColor *= textureGrad(map, gAtlas, gDx, gDy) * (.94 + .12 * gHash);`,
+	diffuseColor *= textureGrad(map, gAtlas, gDx, gDy) * (.94 + .12 * gHash);
+	{
+		// Plaster grain, weathering and AO-like darkening (metres along the wall / above the base; no texture).
+		vec2 wp = vec2(vMapUv.x * 3.5 + vLit * 173., vMapUv.y * 3.1);
+		float wFw = max(fwidth(wp.x), fwidth(wp.y));
+		float wGrain = dtNoise(wp * 16.) - .5;
+		float wBlot = dtFbm(wp * vec2(.35, .3)) - .5;
+		float wStreak = dtNoise(vec2(wp.x * 3.2, wp.y * .3 + vLit * 40.));
+		float wBase = mix(.72, 1., smoothstep(0., 1.2, wp.y));
+		float wEave = mix(.82, 1., smoothstep(0., .9, (vFloors - vMapUv.y) * 3.1));
+		diffuseColor.rgb *= wBase * wEave * (1. + .14 * wBlot + .1 * wGrain * (1. - smoothstep(.05, .2, wFw))) * (1. - .09 * wStreak * smoothstep(1.2, 4., wp.y));
+	}`,
       )
       .replace(
         "#include <emissivemap_fragment>",
@@ -200,6 +211,66 @@ export function architecture(items: Building[], height: Height) {
     roughness: 0.88,
     side: T.DoubleSide,
   });
+  // Roof surface detail, procedural in the fragment shader (no texture, no extra draw calls). Surfaces are told apart
+  // by the face normal (pitched / flat / near-vertical infill and parapets) and the vertex colour saturation
+  // (terracotta vs grey slate / tar). Pitched tiles: Marsilya-like ribs down the slope plus overlapping courses;
+  // slate: staggered small courses; flat: tar blotches and roll seams. A per-building seed (from the vertex colour,
+  // which is per building) and a per-tile hash vary the tone. Everything is estimated, not mapped.
+  mat.customProgramCacheKey = () => "roof-detail";
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      "void main() {",
+      "varying vec3 vWP;\nvarying vec3 vWN;\nvoid main() {\n\tvWP = position;\n\tvWN = normal;",
+    );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", `varying vec3 vWP;\nvarying vec3 vWN;\n${DETAIL_GLSL}\nvoid main() {`)
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+	{
+		vec3 rn = normalize(vWN);
+		if (rn.y < 0.) rn = -rn;
+		float rSat = max(vColor.r, max(vColor.g, vColor.b)) - min(vColor.r, min(vColor.g, vColor.b));
+		float rSeed = dtHash(vec2(vColor.r * 91.7 + vColor.g * 37.3, vColor.b * 53.1));
+		float rFw = length(fwidth(vWP.xz));
+		float rShade = 1.;
+		if (rn.y > .35) {
+			float rLen = length(rn.xz);
+			vec2 dir = rLen > 1e-3 ? rn.xz / rLen : vec2(0., 1.);
+			float across = dot(vWP.xz, vec2(-dir.y, dir.x));
+			float down = dot(vWP.xz, dir) / max(rn.y, .4);
+			if (rSat > .15) {
+				// terracotta (Marsilya / alaturka): ribs every 0.24 m, courses every 0.34 m
+				float ac = across / .24, dn = down / .34;
+				float course = fract(dn);
+				float rib = .5 + .5 * cos(6.2832 * ac);
+				float tile = dtHash(vec2(floor(ac), floor(dn)) + rSeed * 40.);
+				float s = (1. - .2 * (1. - smoothstep(0., .2, course))) * (.88 + .12 * rib) * (.93 + .14 * tile);
+				rShade = mix(.93, s, 1. - smoothstep(.1, .3, rFw));
+			} else if (rn.y > .985) {
+				// flat roof: tar / membrane blotches and roll seams
+				float blot = dtFbm(vWP.xz * .55 + rSeed * 30.);
+				float sf = fract(vWP.x / 1.1 + rSeed * 9.);
+				float seam = 1. - .12 * (1. - smoothstep(0., .03, min(sf, 1. - sf) * 1.1));
+				float s = (.86 + .26 * blot) * mix(1., seam, 1. - smoothstep(.1, .3, rFw));
+				rShade = s * (.96 + .08 * dtNoise(vWP.xz * 9.) * (1. - smoothstep(.04, .12, rFw)));
+			} else {
+				// slate: staggered courses 0.2 m high, 0.3 m wide
+				float dn = down / .2, row = floor(dn);
+				float ac = across / .3 + .5 * mod(row, 2.);
+				float edge = 1. - .22 * (1. - smoothstep(0., .12, fract(dn)));
+				float tile = dtHash(vec2(floor(ac), row) + rSeed * 40.);
+				float s = edge * (.86 + .24 * tile);
+				rShade = mix(.92, s, 1. - smoothstep(.1, .3, rFw));
+			}
+		} else {
+			// gable infill, parapet: plain render grain
+			rShade = .96 + .08 * dtNoise(vec2(vWP.x + vWP.z, vWP.y) * 12.) * (1. - smoothstep(.05, .15, rFw));
+		}
+		diffuseColor.rgb *= rShade * (.94 + .12 * rSeed);
+	}`,
+      );
+  };
   const chunks = new Map<
     string,
     {
@@ -443,8 +514,9 @@ export function architecture(items: Building[], height: Height) {
         const cols = Math.max(1, Math.round(len / 3.5)),
           u0: Point = [0, (ya - base) / 3.1],
           u1: Point = [cols, (yb - base) / 3.1];
-        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]], style + lit);
-        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1], style + lit);
+        // `lit` packs floors * 8 + style (integer part, floors for the under-eave shading) and the night occupancy.
+        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]], floors * 8 + style + lit);
+        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1], floors * 8 + style + lit);
         chunk.wallOwner.push(item, item);
         if (flat) {
           // Parapet lip around the terrace roof (zero-thickness, double-sided).
