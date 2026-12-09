@@ -41,7 +41,7 @@ Consequences: every push to `main` publishes immediately, including any change t
 - Orthographic miniature with orbit, pan, zoom (damping, pan clamped to the study area, keyboard panning), home, zoom and "north" buttons, mobile control drawer, locator mini-map.
 - Terrain mesh from the 25 m DEM, clipped to the skewed study outline, with a cut-section base (strata walls, teal under the sea).
 - Sea polygon from the OSM coastline with a custom shader (noise swell, glints, shore tint from a blurred mask, day/night tint).
-- 1,808 extruded buildings with gable or flat roofs, facade texture, 8 wall and 7 roof colours, night window glow, rooftop props when zoomed in; click-to-inspect card (source, id, height and provenance).
+- 1,808 extruded buildings with flat, hip, gable or shed roofs, a six-style facade atlas, pastel-extended wall colours, night window glow, rooftop props (chimneys, tanks, solar heaters) when zoomed in; click-to-inspect card (source, id, height and provenance).
 - Road ribbons draped on terrain (class colours, shoulders, dashed centre lines); parks, grass, pedestrian zone and pier draped; procedural trees in green areas.
 - Up to 100 instanced cars, up to 12 boats, animated water.
 - Real solar model for today's date (azimuth, elevation, colour grading, sky, ambient, hand-tuned night). Time slider in 15-min steps, Türkiye time, starts at 14:00; day-cycle button (24 h in about 72 s).

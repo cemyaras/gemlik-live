@@ -2,41 +2,147 @@ import * as T from "three";
 import { bounds, hash, random, Triangles, triangulate } from "./geography";
 import type { Building, Height, Point } from "./geography";
 
-function facadeTexture(night = false) {
+// Facade atlas: STYLES columns x 2 rows of 128 px tiles (one 3.5 m bay x one 3.1 m floor each). The canvas top row is
+// the upper-floor tile, the bottom row the ground-floor (shopfront / entrance) tile; WebGL v=0 is the canvas bottom.
+// Every tile has two openings split at u = .44 (the night-window cell rule in the shader below) and plain wall at its
+// edges, so tiles of different styles meet without visible seams. All procedural, nothing mapped.
+const STYLES = 6;
+function facadeAtlas(night = false) {
   const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = night ? "#000" : "#fbf4e6";
-  ctx.fillRect(0, 0, 128, 128);
-  if (!night) {
-    ctx.fillStyle = "#d8d1be";
-    ctx.fillRect(0, 0, 128, 5);
-    ctx.fillRect(0, 118, 128, 3);
-    ctx.fillStyle = "#e5dccb";
-    ctx.fillRect(12, 16, 90, 85);
-    ctx.fillStyle = "#656e69";
-    ctx.fillRect(21, 22, 73, 67);
-    ctx.fillStyle = "#708c8e";
-    ctx.fillRect(24, 25, 67, 59);
-    ctx.fillStyle = "#82999a";
-    ctx.fillRect(26, 26, 27, 55);
-    ctx.fillStyle = "#b3b8ac";
-    ctx.fillRect(21, 22, 73, 5);
-    ctx.fillStyle = "#efebdc";
-    ctx.fillRect(55, 25, 4, 61);
-    ctx.fillStyle = "#b1a994";
-    ctx.fillRect(15, 89, 86, 7);
-    ctx.fillStyle = "#fff9eb";
-    ctx.fillRect(15, 87, 86, 4);
-  } else {
-    ctx.fillStyle = "#ffc26e";
-    ctx.fillRect(24, 25, 29, 59);
-    ctx.fillRect(60, 25, 30, 59);
-  }
+  canvas.width = 128 * STYLES;
+  canvas.height = 256;
+  const c = canvas.getContext("2d")!;
+  c.fillStyle = night ? "#000" : "#fbf4e6";
+  c.fillRect(0, 0, canvas.width, 256);
+  for (let s = 0; s < STYLES; s++)
+    for (let row = 0; row < 2; row++) {
+      const ox = s * 128,
+        oy = row * 128;
+      const box = (col: string, x: number, y: number, w: number, h: number) => {
+        c.fillStyle = col;
+        c.fillRect(ox + x, oy + y, w, h);
+      };
+      // Window: dark frame, glass, light reflection, sill. Night: warm emissive glass only.
+      const pane = (x: number, y: number, w: number, h: number, glass = "#708c8e") => {
+        if (night) return box("#ffc26e", x, y, w, h);
+        box("#656e69", x - 3, y - 3, w + 6, h + 6);
+        box(glass, x, y, w, h);
+        box("#8fa5a4", x + 2, y + 1, Math.max(3, w * 0.36), h - 2);
+        box("#b3b8ac", x - 3, y - 3, w + 6, 4);
+        box("#b1a994", x - 4, y + h + 2, w + 8, 3);
+      };
+      if (night) {
+        if (row === 0) {
+          if (s === 0) (pane(22, 28, 30, 56), pane(62, 22, 30, 66));
+          else if (s === 1) (pane(26, 40, 22, 34), pane(66, 40, 22, 34));
+          else if (s === 2) (pane(8, 36, 46, 52), pane(60, 36, 60, 52));
+          else if (s === 3) (pane(27, 28, 20, 54), pane(75, 28, 20, 54));
+          else if (s === 4) (pane(22, 28, 30, 56), pane(62, 42, 56, 44));
+          else (pane(24, 18, 22, 70), pane(66, 18, 22, 70));
+        } else if (s === 0 || s === 3) {
+          pane(10, 48, 44, 48);
+          pane(60, 48, 58, 48);
+        } else if (s === 2 || s === 4) {
+          pane(10, 42, 44, 54);
+          pane(60, 42, 58, 54);
+        } else {
+          pane(70, 46, 24, 34);
+        }
+        continue;
+      }
+      if (row === 0) {
+        if (s === 0) {
+          // residential: window + door onto a concrete balcony with railing
+          pane(22, 28, 30, 56);
+          pane(62, 22, 30, 66, "#7a9395");
+          box("#d3cdbb", 50, 96, 76, 9);
+          box("#b6b09f", 50, 105, 76, 3);
+          box("#f2eee2", 54, 86, 70, 3);
+          for (let x = 56; x < 122; x += 8) box("#9f9a8b", x, 89, 2, 8);
+        } else if (s === 1) {
+          // older masonry: small windows, quoins, plain render
+          box("#eadfc8", 0, 0, 128, 128);
+          box("#d1c6ae", 0, 0, 5, 128);
+          box("#d1c6ae", 123, 0, 5, 128);
+          pane(26, 40, 22, 34, "#5f787a");
+          pane(66, 40, 22, 34, "#5f787a");
+          box("#c2b79e", 0, 0, 128, 5);
+        } else if (s === 2) {
+          // modern glass strip block
+          box("#e6e2d6", 0, 0, 128, 128);
+          box("#cfcabb", 0, 4, 128, 6);
+          box("#53707e", 6, 34, 116, 56);
+          box("#6f8d9b", 8, 36, 46, 52);
+          box("#6f8d9b", 60, 36, 60, 52);
+          box("#c9c6b8", 56, 34, 3, 56);
+          box("#bfbcae", 0, 98, 128, 5);
+        } else if (s === 3) {
+          // pastel shutters
+          pane(27, 28, 20, 54);
+          pane(75, 28, 20, 54);
+          for (const x of [17, 47, 65, 95]) box("#6d7f62", x, 25, 9, 60);
+          for (const x of [17, 47, 65, 95]) box("#5c6d52", x + 3, 25, 1, 60);
+          box("#a4562f", 22, 86, 30, 5);
+          box("#a4562f", 70, 86, 30, 5);
+        } else if (s === 4) {
+          // glass-enclosed balcony
+          pane(22, 28, 30, 56);
+          box("#e4dfd0", 56, 36, 68, 66);
+          box("#7d98a0", 62, 42, 56, 44);
+          box("#d9d4c3", 62, 62, 56, 2);
+          box("#c9c3b1", 56, 96, 68, 8);
+          box("#a39d8c", 56, 104, 68, 3);
+        } else {
+          // plain stucco, cornice, tall narrow windows
+          box("#f0e9d6", 0, 0, 128, 128);
+          for (let y = 12; y < 128; y += 10) box("#e6dfcb", 0, y, 128, 2);
+          box("#d6cdb6", 0, 0, 128, 7);
+          pane(24, 18, 22, 70, "#657f81");
+          pane(66, 18, 22, 70, "#657f81");
+        }
+        continue;
+      }
+      // ground-floor tiles
+      const awning = (a: string, b: string) => {
+        for (let x = 0; x < 128; x += 16) {
+          box(a, x, 14, 8, 24);
+          box(b, x + 8, 14, 8, 24);
+        }
+        for (let x = 0; x < 128; x += 8) box(x % 16 ? b : a, x, 38, 8, 4);
+        box("#8d8878", 0, 11, 128, 3);
+      };
+      box("#e9e2d0", 0, 100, 128, 28);
+      if (s === 0 || s === 3) {
+        pane(10, 48, 44, 48);
+        pane(60, 48, 58, 48);
+        if (s === 0) awning("#c4513f", "#f1ede2");
+        else awning("#3f7f6a", "#f1ede2");
+        box("#bdb6a4", 0, 104, 128, 24);
+      } else if (s === 2 || s === 4) {
+        box(s === 2 ? "#4b5560" : "#f4f0e6", 0, 10, 128, 22);
+        box(s === 2 ? "#e8d9a8" : "#b4473a", 12, 16, 40, 8);
+        box(s === 2 ? "#e8d9a8" : "#3a6d8c", 70, 16, 28, 8);
+        pane(10, 42, 44, 54, "#5f7f8c");
+        pane(60, 42, 58, 54, "#5f7f8c");
+        box("#bdb6a4", 0, 104, 128, 24);
+      } else if (s === 1) {
+        box("#cfc4ac", 0, 0, 128, 6);
+        box("#6b4a35", 22, 30, 28, 70);
+        box("#4f3626", 26, 36, 20, 28);
+        box("#8b6a4c", 24, 33, 4, 64);
+        pane(70, 46, 24, 34, "#5f787a");
+        box("#bdb6a4", 0, 104, 128, 24);
+      } else {
+        box("#cfc9b8", 12, 24, 52, 6);
+        box("#44525b", 22, 36, 30, 64);
+        box("#6f8d98", 25, 39, 24, 58);
+        pane(70, 46, 24, 34);
+        box("#bdb6a4", 0, 104, 128, 24);
+      }
+    }
   const tex = new T.CanvasTexture(canvas);
   tex.colorSpace = T.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.wrapS = tex.wrapT = T.ClampToEdgeWrapping;
   tex.anisotropy = 4;
   return tex;
 }
@@ -45,30 +151,44 @@ export function architecture(items: Building[], height: Height) {
   const group = new T.Group(),
     roofDetails = new T.Group();
   const walls = new T.MeshStandardMaterial({
-    map: facadeTexture(),
-    emissiveMap: facadeTexture(true),
+    map: facadeAtlas(),
+    emissiveMap: facadeAtlas(true),
     emissive: 0xffd798,
     emissiveIntensity: 0,
     vertexColors: true,
     side: T.DoubleSide,
     roughness: 0.93,
   });
-  // Night windows: a seeded per-building occupancy (`lit` attribute) decides, per window cell, whether it glows
-  // and whether the light is warm or cool. No extra draw calls or textures; the day look is untouched.
+  // Wall UVs stay in bay/floor space (u = bays along the wall, v = floors above the building base). The `lit` vertex
+  // attribute packs the facade style (integer part) and the night occupancy (fraction, < 1). The patch below picks the
+  // atlas tile (ground floor = v < 1 -> shop row) with textureGrad on the continuous UV gradients, so there are no
+  // mip seams at tile borders. Night windows: a seeded per-building occupancy decides, per window cell, whether it
+  // glows and whether the light is warm or cool. Still one material, no extra draw calls; the emissive atlas has the
+  // same layout as the day atlas.
   walls.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
+    shader.vertexShader = shader.vertexShader.replace(
+      "void main() {",
+      "attribute float lit;\nvarying float vLit;\nflat varying float vStyle;\nvoid main() {\n\tvStyle = floor(lit);\n\tvLit = lit - vStyle;",
+    );
+    shader.fragmentShader = shader.fragmentShader
       .replace(
         "void main() {",
-        "attribute float lit;\nvarying float vLit;\nvoid main() {\n\tvLit = lit;",
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace("void main() {", "varying float vLit;\nvoid main() {")
+        "varying float vLit;\nflat varying float vStyle;\nvoid main() {",
+      )
+      .replace(
+        "#include <map_fragment>",
+        `vec2 gFract = fract(vMapUv);
+	vec2 gCell = vec2(floor(vMapUv.x) * 2. + step(.44, gFract.x), floor(vMapUv.y));
+	vec2 gAtlas = vec2((vStyle + gFract.x) / ${STYLES}., (floor(vMapUv.y) < 1. ? 0. : .5) + gFract.y * .5);
+	vec2 gDx = dFdx(vMapUv) * vec2(1. / ${STYLES}., .5), gDy = dFdy(vMapUv) * vec2(1. / ${STYLES}., .5);
+	float gHash = fract(sin(dot(floor(vMapUv) + vLit * 53., vec2(12.9898, 78.233))) * 43758.5453);
+	diffuseColor *= textureGrad(map, gAtlas, gDx, gDy) * (.94 + .12 * gHash);`,
+      )
       .replace(
         "#include <emissivemap_fragment>",
-        `#include <emissivemap_fragment>
+        `totalEmissiveRadiance *= textureGrad(emissiveMap, gAtlas, gDx, gDy).rgb;
 	{
-		vec2 cell = vec2(floor(vEmissiveMapUv.x) * 2. + step(.44, fract(vEmissiveMapUv.x)), floor(vEmissiveMapUv.y));
-		float h = fract(sin(dot(cell + vLit * 97., vec2(127.1, 311.7))) * 43758.5453);
+		float h = fract(sin(dot(gCell + vLit * 97., vec2(127.1, 311.7))) * 43758.5453);
 		float h2 = fract(h * 7.31);
 		float on = step(h, vLit) * (.62 + .38 * h2);
 		totalEmissiveRadiance *= on * mix(vec3(1.), vec3(.78, .9, 1.12), step(.86, h2));
@@ -109,7 +229,28 @@ export function architecture(items: Building[], height: Height) {
     "#ead5ba",
     "#eadfcd",
   ];
-  const temp = new T.Object3D();
+  // Added for facade/roof variety (drawn from separate seeded streams so the colour picks above stay stable).
+  const pastelColors = [
+    "#f4d9d0",
+    "#dbe6d6",
+    "#f2e8b4",
+    "#d3e2ec",
+    "#ecc9a2",
+    "#fbf9f1",
+    "#e7d3dc",
+    "#c9dfd8",
+  ];
+  const flatColors = ["#8b8e8a", "#9a9a94", "#7e817f", "#a39e94", "#6f7476"];
+  const chimneyColors = ["#a8654a", "#b9b2a4", "#9a8f80"];
+  const tankColors = ["#d9dddc", "#7f93a6", "#c9ccc4", "#e8e6dc"];
+  const detailCylinders: { matrix: T.Matrix4; color: T.Color }[] = [];
+  const temp = new T.Object3D(),
+    local = new T.Object3D();
+  const compose = (parent: T.Object3D, child: T.Object3D) => {
+    parent.updateMatrix();
+    child.updateMatrix();
+    return parent.matrix.clone().multiply(child.matrix);
+  };
   for (const item of items) {
     const { points, faces, rings } = triangulate(item.rings);
     if (!faces.length) continue;
@@ -131,7 +272,7 @@ export function architecture(items: Building[], height: Height) {
     const h = item.height,
       base = height(cx, cz);
     const floors = Math.max(1, Math.round(h / 3.1));
-    const tint = new T.Color(
+    let tint = new T.Color(
       wallColors[Math.floor(rand() * wallColors.length)],
     );
     const slate = rand() < 0.12;
@@ -154,26 +295,139 @@ export function architecture(items: Building[], height: Height) {
       }
     }
     const transverse = ([x, z]: Point) => -(x - cx) * ez + (z - cz) * ex;
+    const along = ([x, z]: Point) => (x - cx) * ex + (z - cz) * ez;
     const distances = rings[0].map(transverse),
       low = Math.min(...distances),
       high = Math.max(...distances),
       mid = (low + high) / 2,
       half = (high - low) / 2;
-    const flat =
+    const lengths = rings[0].map(along),
+      lmid = (Math.min(...lengths) + Math.max(...lengths)) / 2,
+      reach = (Math.max(...lengths) - Math.min(...lengths)) / 2;
+    const flat0 =
       item.roofShape === "flat" ||
       (!item.roofShape && (rand() < 0.2 || half > 23));
-    const rise = flat ? 0 : Math.min(half * 0.31, 3.6, h * 0.32);
+    // Roof/facade variety: separate seeded streams, drawn after the original ones (rule 13).
+    const rr = random(hash(item.id + ":roof")),
+      r1 = rr(),
+      r2 = rr(),
+      r3 = rr(),
+      r4 = rr(),
+      r5 = rr(),
+      r6 = rr();
+    let area = 0;
+    for (let i = 0; i < rings[0].length; i++) {
+      const a = rings[0][i],
+        b = rings[0][(i + 1) % rings[0].length];
+      area += a[0] * b[1] - b[0] * a[1];
+    }
+    const outward = area > 0 ? 1 : -1;
+    area = Math.abs(area) / 2;
+    // Mapped roof:shape is honoured; otherwise pick from footprint compactness, size and height.
+    const shape = item.roofShape;
+    let kind: "flat" | "gable" | "hip" | "shed";
+    if (shape)
+      kind =
+        shape === "flat"
+          ? "flat"
+          : shape === "hipped" || shape === "pyramidal" || shape === "half-hipped"
+            ? "hip"
+            : shape === "skillion" || shape === "shed" || shape === "lean_to"
+              ? "shed"
+              : "gable";
+    else if (flat0) kind = "flat";
+    else if (area < 60 && h <= 7 && r1 < 0.4) kind = "shed";
+    else if (floors >= 5 && r1 < 0.5) kind = "flat";
+    else if (reach < half * 1.7 && r2 < 0.7) kind = "hip";
+    else if (r3 < 0.18) kind = "hip";
+    else kind = "gable";
+    const flat = kind === "flat";
+    if (flat) roof.set(flatColors[Math.floor(r4 * flatColors.length)]);
+    else if (!slate) roof.offsetHSL(0, 0, (r5 - 0.5) * 0.08);
+    // Facade style by floors and footprint (low old buildings vs tall apartment blocks); pastel walls more likely uphill.
+    const pick = (opts: number[]) => opts[Math.floor(r6 * opts.length)];
+    const style =
+      floors <= 2
+        ? pick([1, 1, 5, 3, 3, 0])
+        : floors <= 4
+          ? area > 400
+            ? pick([2, 2, 0, 4])
+            : pick([0, 3, 4, 5, 1, 0])
+          : pick([0, 4, 2, 0, 4, 3, 5]);
+    const wr = random(hash(item.id + ":wall")),
+      wallPick = wr(),
+      wallIndex = Math.floor(wr() * pastelColors.length);
+    if (wallPick < (base > 25 ? 0.5 : 0.22)) tint = new T.Color(pastelColors[wallIndex]);
+    const rise = flat
+      ? 0
+      : kind === "shed"
+        ? Math.min(half * 0.44, 2, h * 0.3)
+        : Math.min(half * (kind === "hip" ? 0.36 : 0.31), 3.6, h * 0.32);
     const eave = base + h - rise;
-    const top = (p: Point) =>
-      eave +
-      (half > 0.01
-        ? rise * Math.max(0, 1 - Math.abs(transverse(p) - mid) / half)
-        : 0);
+    // Roof height above the eave as a piecewise-linear function; `creases` lists its fold lines (f = 0), so every
+    // footprint triangle is split along them and stays planar per piece (concave outlines and courtyards still work).
+    const hipK = Math.max(0, reach - half);
+    const rel = (p: Point): [number, number] => [
+      transverse(p) - mid,
+      along(p) - lmid,
+    ];
+    const creases: ((p: Point) => number)[] =
+      kind === "gable"
+        ? [(p) => rel(p)[0]]
+        : kind === "hip"
+          ? [
+              (p) => rel(p)[0],
+              (p) => rel(p)[1] + rel(p)[0] - hipK,
+              (p) => rel(p)[1] - rel(p)[0] - hipK,
+              (p) => rel(p)[1] + rel(p)[0] + hipK,
+              (p) => rel(p)[1] - rel(p)[0] + hipK,
+            ]
+          : [];
+    const top = (p: Point) => {
+      if (half <= 0.01 || kind === "flat") return eave;
+      const [t, l] = rel(p);
+      if (kind === "shed")
+        return eave + rise * Math.min(1, Math.max(0, (t + half) / (2 * half)));
+      const g =
+        kind === "hip"
+          ? Math.min(1 - Math.abs(t) / half, (reach - Math.abs(l)) / half)
+          : 1 - Math.abs(t) / half;
+      return eave + rise * Math.max(0, g);
+    };
     const roofVertex = (p: Point): [number, number, number] => [
       p[0],
       top(p),
       p[1],
     ];
+    const roofTri = (
+      a: [number, number, number],
+      b: [number, number, number],
+      c: [number, number, number],
+      color: T.Color,
+    ) => {
+      chunk.roofs.add(a, b, c, color);
+      chunk.roofOwner.push(item);
+    };
+    // Split a polygon by f = 0 into [f >= 0, f <= 0] parts (windings kept).
+    const split = (poly: Point[], f: (p: Point) => number) => {
+      const pos: Point[] = [],
+        neg: Point[] = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i],
+          b = poly[(i + 1) % poly.length],
+          fa = f(a),
+          fb = f(b);
+        if (fa >= 0) pos.push(a);
+        if (fa <= 0) neg.push(a);
+        if (fa * fb < 0) {
+          const t = fa / (fa - fb),
+            q: Point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          pos.push(q);
+          neg.push(q);
+        }
+      }
+      return [pos, neg].filter((p) => p.length >= 3);
+    };
     for (const ring of rings)
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i],
@@ -189,64 +443,65 @@ export function architecture(items: Building[], height: Height) {
         const cols = Math.max(1, Math.round(len / 3.5)),
           u0: Point = [0, (ya - base) / 3.1],
           u1: Point = [cols, (yb - base) / 3.1];
-        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]], lit);
-        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1], lit);
+        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]], style + lit);
+        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1], style + lit);
         chunk.wallOwner.push(item, item);
-        if (!flat) {
-          const pa = transverse(a) - mid,
-            pb = transverse(b) - mid;
-          const wall: Point[] = [a, b];
-          if (pa * pb < 0) {
-            const t = pa / (pa - pb);
-            wall.splice(1, 0, [
+        if (flat) {
+          // Parapet lip around the terrace roof (zero-thickness, double-sided).
+          const pa: [number, number, number] = [a[0], eave + 0.5, a[1]],
+            pb: [number, number, number] = [b[0], eave + 0.5, b[1]];
+          roofTri(ea, pa, pb, tint);
+          roofTri(ea, pb, eb, tint);
+        } else {
+          // Gable ends / hip faces: wall infill up to the roof, split where the edge crosses a crease.
+          const ts = [0, 1];
+          for (const f of creases) {
+            const fa = f(a),
+              fb = f(b);
+            if (fa * fb < 0) ts.push(fa / (fa - fb));
+          }
+          ts.sort((m, n) => m - n);
+          for (let j = 1; j < ts.length; j++) {
+            const lerp = (t: number): Point => [
               a[0] + (b[0] - a[0]) * t,
               a[1] + (b[1] - a[1]) * t,
-            ]);
-          }
-          for (let j = 1; j < wall.length; j++) {
-            const p = wall[j - 1],
-              q = wall[j],
+            ];
+            const p = lerp(ts[j - 1]),
+              q = lerp(ts[j]),
               a0: [number, number, number] = [p[0], eave, p[1]],
               b0: [number, number, number] = [q[0], eave, q[1]];
-            chunk.roofs.add(a0, roofVertex(p), roofVertex(q), tint);
-            chunk.roofs.add(a0, roofVertex(q), b0, tint);
-            chunk.roofOwner.push(item, item);
+            if (top(p) - eave < 0.01 && top(q) - eave < 0.01) continue;
+            roofTri(a0, roofVertex(p), roofVertex(q), tint);
+            roofTri(a0, roofVertex(q), b0, tint);
+          }
+          // Eave overhang on the outer ring: a short drooping skirt, outwards.
+          if (ring === rings[0] && len > 1.5) {
+            const nx = (outward * (b[1] - a[1])) / len,
+              nz = (outward * (a[0] - b[0])) / len,
+              o = 0.5;
+            const oa: [number, number, number] = [
+                a[0] + nx * o,
+                top(a) - 0.16,
+                a[1] + nz * o,
+              ],
+              ob: [number, number, number] = [
+                b[0] + nx * o,
+                top(b) - 0.16,
+                b[1] + nz * o,
+              ];
+            roofTri(roofVertex(a), oa, ob, roof);
+            roofTri(roofVertex(a), ob, roofVertex(b), roof);
           }
         }
       }
-    // Split every footprint triangle on the ridge. This preserves concave outlines and courtyards.
+    // Split every footprint triangle on the creases. This preserves concave outlines and courtyards.
     for (const face of faces) {
       const tri = face.map((i) => points[i]);
-      const addRoof = (p: Point[]) => {
-        for (let i = 1; i < p.length - 1; i++) {
-          chunk.roofs.add(
-            roofVertex(p[0]),
-            roofVertex(p[i + 1]),
-            roofVertex(p[i]),
-            roof,
-          );
-          chunk.roofOwner.push(item);
-        }
-      };
-      if (flat) {
-        addRoof(tri);
-        continue;
-      }
-      for (const sign of [-1, 1]) {
-        const clipped: Point[] = [];
-        for (let i = 0; i < 3; i++) {
-          const a = tri[i],
-            b = tri[(i + 1) % 3],
-            da = (transverse(a) - mid) * sign,
-            db = (transverse(b) - mid) * sign;
-          if (da >= 0) clipped.push(a);
-          if (da * db < 0) {
-            const t = da / (da - db);
-            clipped.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-          }
-        }
-        addRoof(clipped);
-      }
+      let pieces: Point[][] = [tri];
+      for (const f of creases) pieces = pieces.flatMap((p) => split(p, f));
+      for (const p of pieces)
+        for (let i = 1; i < p.length - 1; i++)
+          roofTri(roofVertex(p[0]), roofVertex(p[i + 1]), roofVertex(p[i]), roof);
     }
     if (rand() < 0.55 && best > 7) {
       const tri = faces[Math.floor(rand() * faces.length)].map(
@@ -264,6 +519,71 @@ export function architecture(items: Building[], height: Height) {
         matrix: temp.matrix.clone(),
         color: new T.Color(flat ? "#a4aaa1" : "#c4ae8f"),
       });
+    }
+    // Procedural roof details (own seeded stream): chimneys on pitched roofs; water tank and solar water heater
+    // on terraces. Anchored on the centroid of the largest footprint triangle, so they stay on the roof.
+    const dr = random(hash(item.id + ":detail")),
+      d1 = dr(),
+      d2 = dr(),
+      d3 = dr(),
+      d4 = dr();
+    if (area > 30 && best > 6) {
+      let big = faces[0],
+        bigArea = 0;
+      for (const f of faces) {
+        const [a, b, c] = f.map((i) => points[i]);
+        const ar = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2;
+        if (ar > bigArea) ((bigArea = ar), (big = f));
+      }
+      if (bigArea > 10) {
+        const [a, b, c] = big.map((i) => points[i]);
+        const p: Point = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3];
+        const yaw = -Math.atan2(ez, ex);
+        if (!flat && d1 < 0.4) {
+          temp.position.set(p[0], top(p) + 0.6, p[1]);
+          temp.scale.set(0.6, 1.9, 0.6);
+          temp.rotation.set(0, yaw, 0);
+          temp.updateMatrix();
+          furnishings.push({
+            matrix: temp.matrix.clone(),
+            color: new T.Color(chimneyColors[Math.floor(d2 * chimneyColors.length)]),
+          });
+        } else if (flat) {
+          if (d1 < 0.5) {
+            // vertical water tank, offset from the centroid so it rarely overlaps the stairwell box
+            const q: Point = [p[0] + (a[0] - p[0]) * 0.45, p[1] + (a[1] - p[1]) * 0.45];
+            temp.position.set(q[0], eave + 0.55, q[1]);
+            temp.scale.set(1.1, 1.1, 1.1);
+            temp.rotation.set(0, 0, 0);
+            temp.updateMatrix();
+            detailCylinders.push({
+              matrix: temp.matrix.clone(),
+              color: new T.Color(tankColors[Math.floor(d2 * tankColors.length)]),
+            });
+          }
+          if (d3 < 0.45) {
+            // solar water heater: tilted panel facing south with its drum lying across the high edge
+            const q: Point = [p[0] + (b[0] - p[0]) * 0.45, p[1] + (b[1] - p[1]) * 0.45];
+            temp.position.set(q[0], eave, q[1]);
+            temp.scale.set(1, 1, 1);
+            temp.rotation.set(0, d4 < 0.5 ? 0 : Math.PI, 0);
+            local.position.set(0, 0.45, 0.1);
+            local.rotation.set(0.6, 0, 0);
+            local.scale.set(1.1, 0.07, 1.8);
+            furnishings.push({
+              matrix: compose(temp, local),
+              color: new T.Color("#2f4a66"),
+            });
+            local.position.set(0, 0.95, -0.7);
+            local.rotation.set(0, 0, Math.PI / 2);
+            local.scale.set(0.5, 1.2, 0.5);
+            detailCylinders.push({
+              matrix: compose(temp, local),
+              color: new T.Color("#e6e8e4"),
+            });
+          }
+        }
+      }
     }
   }
   for (const c of chunks.values())
@@ -283,6 +603,19 @@ export function architecture(items: Building[], height: Height) {
       furnishings.length,
     );
     furnishings.forEach((f, i) => {
+      m.setMatrixAt(i, f.matrix);
+      m.setColorAt(i, f.color);
+    });
+    m.castShadow = true;
+    roofDetails.add(m);
+  }
+  if (detailCylinders.length) {
+    const m = new T.InstancedMesh(
+      new T.CylinderGeometry(0.5, 0.5, 1, 10),
+      new T.MeshStandardMaterial({ roughness: 0.6 }),
+      detailCylinders.length,
+    );
+    detailCylinders.forEach((f, i) => {
       m.setMatrixAt(i, f.matrix);
       m.setColorAt(i, f.color);
     });
