@@ -73,7 +73,7 @@ export async function createCity(
   const land = landscape(v, t),
     build = architecture(v.buildings, land.height),
     trees = vegetation(v, land.height);
-  const roads = streets(v.roads, land.height),
+  const roads = streets(v.roads, land.height, v.water, v.bounds),
     cars = traffic(v.roads, land.height),
     fleet = boats(v);
   scene.add(

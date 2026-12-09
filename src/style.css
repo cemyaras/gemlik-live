@@ -442,6 +442,12 @@ footer button {
   margin-left: auto;
   font-size: 11px;
 }
+.build-stamp {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 10px;
+  white-space: nowrap;
+  opacity: 0.8;
+}
 .mobile-controls {
   display: none;
 }
@@ -654,7 +660,14 @@ a {
     gap: 4px;
     font-size: 10px;
   }
+  footer > span:first-child {
+    display: none;
+  }
   footer button {
+    font-size: 9px;
+    white-space: nowrap;
+  }
+  .build-stamp {
     font-size: 9px;
   }
   .coords {

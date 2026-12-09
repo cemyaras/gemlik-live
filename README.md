@@ -13,6 +13,8 @@ npm run dev
 
 Open the local URL printed by Vite, which includes the `/gemlik-live/` base path. For a production build run `npm run build`, followed by `npm run preview` to inspect it locally at the same base path.
 
+The footer's bottom-right stamp (`build YYYY-MM-DD HH:mm TRT`) is the build time in Türkiye time, generated automatically from `vite.config.ts` on every `dev`/`build` run.
+
 Drag to orbit, right-drag or use two fingers to pan, and scroll or pinch to zoom. Tap a building to inspect its source and height classification. The time slider uses Türkiye local time. Select **Play day cycle** for a continuous lighting transition.
 
 ## Deploy to GitHub Pages

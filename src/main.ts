@@ -83,6 +83,9 @@ byId("reset").onclick = () => city?.reset();
 const dialog = byId<HTMLDialogElement>("dataDialog");
 for (const id of ["credits", "sources", "footSources"])
   byId(id).onclick = () => dialog.showModal();
+// User-visible label: keep "build" in one place so it can be localised.
+const BUILD_LABEL = "build";
+byId("buildStamp").textContent = `${BUILD_LABEL} ${__BUILD_TIME__}`;
 dialog.querySelector<HTMLButtonElement>(".close")!.onclick = () =>
   dialog.close();
 dialog.onclick = (e) => {
