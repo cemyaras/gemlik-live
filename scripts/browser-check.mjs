@@ -1,14 +1,19 @@
 #!/usr/bin/env node
 // Browser verification for Gemlik Live (Playwright library + installed Chrome; no browser download).
 //
-//   npm run check:browser -- [--scenario smoke|p1-1-shadows] [--out DIR] [--url URL]
+//   npm run check:browser -- [--scenario smoke|p1-1-shadows|baseline] [--out DIR] [--url URL]
 //                            [--preview] [--headed] [--profile desktop|mobile]
-//                            [--timeout SECONDS] [--comprehensive]
+//                            [--timeout SECONDS] [--comprehensive] [--expose-info] [--only renderinfo]
 //
 // Global deadline: 60 s for the WHOLE run (incl. server start), started at process start.
 //   --timeout SECONDS (or env BROWSER_CHECK_TIMEOUT) changes it; values above 60 need --comprehensive.
 //   On expiry: browser closed, server process group and leftover child processes (Chrome) killed,
 //   partial report.json written with timedOut:true, "TIMEOUT" printed, exit 3 (= not verified).
+// baseline (P0.3): raw numbers (startup, transfer, heap, rAF frame time, GL renderer) + day/dusk/night/zoomed screenshots, light, no pass/fail on
+//   numbers; use with --preview and one --profile per invocation; labels software GL results as such. renderer.info is not measured (needs a code hook).
+//   --expose-info: builds/serves with VITE_EXPOSE_RENDERER_INFO=1 (local MEASUREMENT build, NOT the production bundle) so the baseline
+//   scenario can read renderer.info via window.__gemlikRenderInfo(); without it (accessor absent) renderer.info is recorded as "not measured".
+//   --only renderinfo (baseline only): skip screenshots/frame/transfer capture; record only GL renderer + renderer.info (default day, night, zoomed).
 // Software GL (SwiftShader, the default flags) refuses the heavy p1-1-shadows scenario unless --comprehensive; use smoke.
 // One browser at a time; profiles run sequentially.
 //
@@ -33,7 +38,7 @@ const opt = (name) => {
   return i < 0 ? undefined : args[i + 1];
 };
 const flag = (name) => args.includes(`--${name}`);
-const SCENARIOS = ["smoke", "p1-1-shadows"];
+const SCENARIOS = ["smoke", "p1-1-shadows", "baseline"];
 const scenario = opt("scenario") ?? "smoke";
 const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z/, "Z");
 const outDir = path.resolve(root, opt("out") ?? `.harness/artifacts/browser-check/${stamp}`);
@@ -41,6 +46,11 @@ const PROFILES = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   mobile: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true },
 };
+const exposeInfo = flag("expose-info");
+const only = opt("only");
+if (only && only !== "renderinfo") usage('--only supports "renderinfo"');
+if (only && scenario !== "baseline") usage("--only applies to --scenario baseline");
+const serverEnv = { ...process.env, ...(exposeInfo ? { VITE_EXPOSE_RENDERER_INFO: "1" } : {}) };
 const profileNames = opt("profile") ? [opt("profile")] : Object.keys(PROFILES);
 
 let timedOut = false;
@@ -144,7 +154,7 @@ async function startServer() {
   const url = `http://127.0.0.1:${port}/gemlik-live/`; // base path from vite.config.ts
   if (flag("preview")) {
     // Async (not spawnSync) so the global deadline timer can still fire; killed via server group on timeout.
-    server = spawn("npm", ["run", "build"], { cwd: root, detached: true, stdio: "ignore" });
+    server = spawn("npm", ["run", "build"], { cwd: root, detached: true, stdio: "ignore", env: serverEnv });
     const code = await new Promise((resolve) => (server.on("exit", resolve), server.on("error", () => resolve(-1))));
     server = undefined;
     if (code !== 0) usage("`npm run build` failed; cannot start preview");
@@ -154,6 +164,7 @@ async function startServer() {
     cwd: root,
     detached: true,
     stdio: "ignore",
+    env: serverEnv,
   });
   let exited = false;
   server.on("exit", () => (exited = true));
@@ -326,6 +337,85 @@ async function runShadows(page, ctx) {
   ctx.check("static: traffic() code sets no castShadow", !/castShadow/.test(carCode), "source grep, not a runtime scene check");
 }
 
+// P0.3 baseline: raw numbers + canonical screenshots; light enough for SwiftShader; no thresholds, no pass/fail on numbers.
+async function runBaseline(page, ctx) {
+  const i = ctx.info;
+  i.startupMs = ctx.readyMs; // wall clock: goto start -> #status hidden + #summary filled (includes polling granularity)
+  i.glRenderer = await page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl2") ?? document.createElement("canvas").getContext("webgl");
+    const x = gl?.getExtension("WEBGL_debug_renderer_info");
+    return x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : gl ? "unknown (no WEBGL_debug_renderer_info)" : "no WebGL";
+  });
+  i.softwareRendering = softwareGL || /swiftshader|software|llvmpipe/i.test(i.glRenderer);
+  i.measurementBuild = exposeInfo ? "local measurement build with VITE_EXPOSE_RENDERER_INFO=1 (NOT the deployed site / production bundle)" : "local preview/dev build";
+  i.renderInfo = (await page.evaluate(() => typeof window.__gemlikRenderInfo === "function")) ? {} : "not measured: accessor absent (build without --expose-info)";
+  const grabInfo = async (label) => {
+    if (typeof i.renderInfo !== "object") return;
+    await settle(page, 300); // render a couple of frames so info reflects the settled view
+    i.renderInfo[label] = await page.evaluate(() => window.__gemlikRenderInfo()); // info of the last render() call (autoReset)
+  };
+  if (!only) await baselineCaptures(page, ctx);
+  await runViews(page, ctx, grabInfo);
+}
+
+async function baselineCaptures(page, ctx) {
+  const i = ctx.info;
+  i.resources = await page.evaluate(() => {
+    const row = (e) => ({ name: new URL(e.name).pathname, type: e.initiatorType, transferSize: e.transferSize, encodedBodySize: e.encodedBodySize, decodedBodySize: e.decodedBodySize });
+    const rows = [...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")].map(row);
+    const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+    return { rows, totalTransfer: sum("transferSize"), totalEncoded: sum("encodedBodySize"), totalDecoded: sum("decodedBodySize") };
+  });
+  i.heap = await page.evaluate(() => (performance.memory ? { usedJSHeapSize: performance.memory.usedJSHeapSize, totalJSHeapSize: performance.memory.totalJSHeapSize, note: "approximate, Chrome-only" } : null));
+  // Frame time on the default view: requestAnimationFrame deltas over ~3 s.
+  i.frames = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const t = [];
+        const step = (n) => {
+          t.push(n);
+          if (n - t[0] < 3000) requestAnimationFrame(step);
+          else {
+            const d = t.slice(1).map((v, k) => v - t[k]).sort((a, b) => a - b);
+            const mean = d.reduce((a, b) => a + b, 0) / d.length;
+            resolve({ windowMs: n - t[0], frameCount: d.length, meanMs: mean, medianMs: d[d.length >> 1], p95Ms: d[Math.min(d.length - 1, Math.ceil(d.length * 0.95) - 1)], fps: 1000 / mean });
+          }
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+}
+
+async function runViews(page, ctx, grabInfo) {
+  const i = ctx.info;
+  // Low-sun evening hour for today's date (same declination/equation-of-time formula as src/scene.ts; Gemlik ~40.43 N, 29.15 E approximated).
+  const now = new Date(), day = (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(now.getFullYear(), 0, 0)) / 86400000;
+  const lat = (40.43 * Math.PI) / 180, decl = 0.4091 * Math.sin((2 * Math.PI * (day - 81)) / 365.25);
+  const B = (2 * Math.PI * (day - 81)) / 364, eq = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);
+  const vert = (h) => Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(((h - 12 + (29.15 - 45) / 15 + eq / 60) * Math.PI) / 12);
+  let dusk = 19;
+  for (let h = 12; h <= 23.75; h += 0.25) if (vert(h) <= 0.05) { dusk = h; break; } // first slot with sun ~<=3 deg
+  i.duskHourChosen = dusk;
+  const shotView = async (label, hour) => {
+    await withControls(page, () => setHour(page, hour));
+    await settle(page, 1500); // damping + sky/shadow refresh
+    i[`clock_${label}`] = await page.locator("#clock").innerText();
+    if (!only) await page.screenshot({ path: ctx.shot(label) });
+    await grabInfo(label);
+  };
+  await withControls(page, async () => {
+    if ((await page.locator("#cycle").getAttribute("aria-pressed")) === "true") await page.locator("#cycle").click(); // day cycle off
+  });
+  await page.locator("#reset").click();
+  await shotView("day", 14);
+  if (!only) await shotView("dusk", dusk);
+  await shotView("night", 2);
+  await page.locator("#reset").click();
+  for (let k = 0; k < 3; k++) await page.locator("#plus").click();
+  await shotView("zoomed", 14);
+  ctx.check(only ? "renderinfo views visited" : "baseline captured", only ? true : !!i.frames && i.resources.rows.length > 0, only ? "" : `${i.frames.frameCount} frames, ${i.resources.rows.length} resources`);
+}
+
 // ---- main ---------------------------------------------------------------
 try {
   report.url = await startServer();
@@ -359,14 +449,16 @@ try {
       return path.join(outDir, f);
     };
     try {
+      const tNav = Date.now();
       await page.goto(report.url, { waitUntil: "load" });
       await waitReady(page);
+      const readyMs = Date.now() - tNav;
       res.info.coarsePointer = await isMobile(page);
       check(`profile pointer matches (${name})`, res.info.coarsePointer === (name === "mobile"));
       await page.screenshot({ path: shot("page") });
-      const ctx = { check, info: res.info, shot, tools };
-      await (scenario === "smoke" ? runSmoke : runShadows)(page, ctx);
-      if (scenario !== "smoke") await runSmoke(page, ctx);
+      const ctx = { check, info: res.info, shot, tools, readyMs };
+      await (scenario === "smoke" ? runSmoke : scenario === "baseline" ? runBaseline : runShadows)(page, ctx);
+      if (scenario === "p1-1-shadows") await runSmoke(page, ctx);
     } catch (e) {
       check("scenario ran without exception", false, String(e.message).split("\n")[0]);
       await page.screenshot({ path: shot("error") }).catch(() => {});

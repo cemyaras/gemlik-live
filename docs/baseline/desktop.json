@@ -1,0 +1,168 @@
+{
+  "scenario": "baseline",
+  "startedAt": "2026-12-09T12:10:04.384Z",
+  "url": "http://127.0.0.1:64811/gemlik-live/",
+  "browser": "158.0.8127.108",
+  "profiles": {
+    "desktop": {
+      "checks": [
+        {
+          "name": "profile pointer matches (desktop)",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "baseline captured",
+          "ok": true,
+          "detail": "24 frames, 9 resources"
+        },
+        {
+          "name": "no console errors",
+          "ok": true,
+          "detail": "0 errors, 0 pageerrors"
+        },
+        {
+          "name": "no failed requests",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "no HTTP >= 400",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "same-origin only",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "info": {
+        "coarsePointer": false,
+        "startupMs": 4287,
+        "glRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)",
+        "softwareRendering": true,
+        "resources": {
+          "rows": [
+            {
+              "name": "/gemlik-live/",
+              "type": "navigation",
+              "transferSize": 2609,
+              "encodedBodySize": 2309,
+              "decodedBodySize": 6761
+            },
+            {
+              "name": "/gemlik-live/assets/index-DNwITaQV.js",
+              "type": "script",
+              "transferSize": 148852,
+              "encodedBodySize": 148552,
+              "decodedBodySize": 568508
+            },
+            {
+              "name": "/gemlik-live/mark.svg",
+              "type": "img",
+              "transferSize": 647,
+              "encodedBodySize": 347,
+              "decodedBodySize": 347
+            },
+            {
+              "name": "/gemlik-live/assets/index-CKGP0jb1.css",
+              "type": "link",
+              "transferSize": 2923,
+              "encodedBodySize": 2623,
+              "decodedBodySize": 7966
+            },
+            {
+              "name": "/gemlik-live/data/vectors.json",
+              "type": "fetch",
+              "transferSize": 130399,
+              "encodedBodySize": 130099,
+              "decodedBodySize": 493413
+            },
+            {
+              "name": "/gemlik-live/data/terrain.json",
+              "type": "fetch",
+              "transferSize": 3525,
+              "encodedBodySize": 3225,
+              "decodedBodySize": 9682
+            },
+            {
+              "name": "/gemlik-live/fonts/dm-sans.ttf",
+              "type": "css",
+              "transferSize": 48580,
+              "encodedBodySize": 48280,
+              "decodedBodySize": 48280
+            },
+            {
+              "name": "/gemlik-live/fonts/instrument-serif.ttf",
+              "type": "css",
+              "transferSize": 62584,
+              "encodedBodySize": 62284,
+              "decodedBodySize": 62284
+            },
+            {
+              "name": "/gemlik-live/mark.svg",
+              "type": "other",
+              "transferSize": 300,
+              "encodedBodySize": 347,
+              "decodedBodySize": 347
+            }
+          ],
+          "totalTransfer": 400419,
+          "totalEncoded": 398066,
+          "totalDecoded": 1197588
+        },
+        "heap": {
+          "usedJSHeapSize": 17819505,
+          "totalJSHeapSize": 60659053,
+          "note": "approximate, Chrome-only"
+        },
+        "frames": {
+          "windowMs": 3116.5,
+          "frameCount": 24,
+          "meanMs": 129.85416666666666,
+          "medianMs": 116.70000000000073,
+          "p95Ms": 166.70000000000073,
+          "fps": 7.7009465746831385
+        },
+        "duskHourChosen": 17.25,
+        "clock_day": "14:00",
+        "clock_dusk": "17:15",
+        "clock_night": "02:00",
+        "clock_zoomed": "14:00"
+      },
+      "console": [
+        {
+          "type": "warning",
+          "text": "[.WebGL-0x11c00e47e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "type": "warning",
+          "text": "[.WebGL-0x11c00e47e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "type": "warning",
+          "text": "[.WebGL-0x11c00e47e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "type": "warning",
+          "text": "[.WebGL-0x11c00e47e00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+        }
+      ],
+      "pageErrors": [],
+      "requestFailures": [],
+      "badResponses": [],
+      "externalRequests": [],
+      "screenshots": [
+        "desktop-page.png",
+        "desktop-day.png",
+        "desktop-dusk.png",
+        "desktop-night.png",
+        "desktop-zoomed.png"
+      ],
+      "pass": true
+    }
+  },
+  "pass": true,
+  "finishedAt": "2026-12-09T12:10:27.861Z"
+}

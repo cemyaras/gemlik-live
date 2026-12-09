@@ -21,10 +21,16 @@ from shapely.ops import polygonize, unary_union
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BBOX = (29.1481, 40.4265, 29.1599, 40.4355)
 RELEASE = "2026-11-18.0"
+# Estimated carriageway widths (m) by OSM highway class. These are project estimates for a
+# provenance-labelled placeholder (widthSource "estimated"), not surveyed values: main roads are
+# typical two-lane urban widths; residential is one lane plus parking, living_street and service are
+# narrower. Further capped per road by building clearance (see calibrate_widths).
 WIDTHS = {
     "secondary": 9,
     "primary": 11,
     "tertiary": 7,
+    "residential": 4.5,
+    "living_street": 3.5,
     "service": 3.8,
     "footway": 2,
     "steps": 1.6,
@@ -32,6 +38,17 @@ WIDTHS = {
     "path": 1.5,
     "cycleway": 2.5,
 }
+DEFAULT_WIDTH = 5.2  # classes not listed above
+LINK_SHARE = 0.65  # a *_link slip road is narrower than its parent class
+LINK_MIN = 4.0
+PATH_KINDS = {"footway", "steps", "pedestrian", "path", "cycleway", "bridleway", "corridor", "track"}
+MIN_WIDTH = 2.0  # narrowest plausible street (alley); tighter means the footprints, not the road, are suspect
+MIN_PATH_WIDTH = 1.2
+MIN_PEDESTRIAN_WIDTH = 2.5  # estimate: pedestrian streets stay at least as wide as a footway (2 m)
+MAIN_KINDS = {"primary", "secondary", "tertiary", "trunk", "motorway"}
+MIN_MAIN_WIDTH = 4.5  # keeps main streets above residential even where a footprint pinches them
+CLEARANCE_MARGIN = 0.2  # m kept between road edge (incl. shoulder) and footprint
+SHOULDER_RATIO = 0.1  # shoulder per side as share of width; src/mobility.ts uses min(0.62, width * 0.1)
 OSM = "https://api.openstreetmap.org/api/0.6"
 
 
@@ -179,6 +196,47 @@ def metres(value):
         return float(match[1]) * (0.3048 if match[2] in ("ft", "'") else 1)
 
 
+def default_width(kind):
+    if kind in WIDTHS:
+        return WIDTHS[kind]
+    parent = kind[: -len("_link")] if kind.endswith("_link") else None
+    if parent in WIDTHS:
+        return max(LINK_MIN, round(WIDTHS[parent] * LINK_SHARE, 1))
+    return DEFAULT_WIDTH
+
+
+def calibrate_widths(roads, building_geoms):
+    """Cap estimated road widths so road plus shoulder stays clear of footprints.
+
+    Clearance is the smallest distance from the centreline (sampled every ~2 m, ends included) to
+    any footprint. The ribbon is symmetric, so width = 2 * (clearance - margin) / (1 + 2 * shoulder
+    ratio), never above the class default and never below MIN_WIDTH (MIN_PATH_WIDTH for paths).
+    Mapped `width` tags are never changed. Floors keep main streets above residential (see MIN_*).
+    """
+    if not building_geoms:
+        return
+    index = STRtree(building_geoms)
+    for rec in roads:
+        if rec["widthSource"] != "estimated":
+            continue
+        line = LineString(rec["path"])
+        count = max(2, math.ceil(line.length / 2) + 1)
+        points = [line.interpolate(i / (count - 1), normalized=True) for i in range(count)]
+        _, dist = index.query_nearest(points, return_distance=True, all_matches=False)
+        fit = 2 * (float(min(dist)) - CLEARANCE_MARGIN) / (1 + 2 * SHOULDER_RATIO)
+        floor = (
+            MIN_PEDESTRIAN_WIDTH
+            if rec["kind"] == "pedestrian"
+            else MIN_PATH_WIDTH
+            if rec["kind"] in PATH_KINDS
+            else MIN_MAIN_WIDTH
+            if rec["kind"] in MAIN_KINDS
+            else MIN_WIDTH
+        )
+        fit = math.floor(fit * 10) / 10  # round down so rounding never reintroduces overlap
+        rec["width"] = max(min(rec["width"], floor), min(rec["width"], fit))
+
+
 def elevation(t, ref):
     height = metres(t.get("height"))
     if height and height > 0:
@@ -314,7 +372,7 @@ def prepare(bounds, cache, release):
                     id=f"{ref}/{i}",
                     path=path(metric(g)),
                     kind=t["highway"],
-                    width=width or WIDTHS.get(t["highway"], 5.2),
+                    width=width or default_width(t["highway"]),
                     widthSource="mapped" if width else "estimated",
                     oneway=t.get("oneway", "no"),
                     access=t.get("motor_vehicle", t.get("access", "yes")),
@@ -378,6 +436,8 @@ def prepare(bounds, cache, release):
             "Overture Maps",
             ", ".join(sorted({a["dataset"] for a in sources})),
         )
+
+    calibrate_widths(roads, building_geoms)
 
     sea = waters(aoi, coast)
     water = [dict(id=f"coast/{i}", rings=rings(metric(g))) for i, g in enumerate(sea)]

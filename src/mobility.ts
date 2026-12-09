@@ -30,7 +30,8 @@ export function streets(roads: Road[], height: Height) {
     if (path.length < 2) continue;
     const pedestrian = paths.has(r.kind),
       main = avenue.has(r.kind),
-      w = r.width / 2;
+      w = r.width / 2,
+      edge = Math.min(0.62, r.width * 0.1); // keep in sync with SHOULDER_RATIO in pipeline/vectors.py
     const tangents = path.slice(1).map((b, i) => {
       const a = path[i],
         l = length(a, b);
@@ -89,8 +90,8 @@ export function streets(roads: Road[], height: Height) {
         const lo = j / steps,
           hi = (j + 1) / steps;
         if (!pedestrian) {
-          strip(lo, hi, -w - 0.62, -w, 0.33, shoulder);
-          strip(lo, hi, w, w + 0.62, 0.33, shoulder);
+          strip(lo, hi, -w - edge, -w, 0.33, shoulder);
+          strip(lo, hi, w, w + edge, 0.33, shoulder);
         }
         strip(lo, hi, -w, w, pedestrian ? 0.27 : main ? 0.56 : 0.43, paving);
       }
@@ -156,7 +157,6 @@ export function traffic(roads: Road[], height: Height) {
           "construction",
           "proposed",
           "raceway",
-          "service",
           "platform",
         ].includes(r.kind) &&
         !["private", "no"].includes(
@@ -164,7 +164,7 @@ export function traffic(roads: Road[], height: Height) {
         ),
     )
     .map(route)
-    .filter((r) => r.total > 38 && r.width > 3.4);
+    .filter((r) => r.total > 38);
   const count = Math.min(
     100,
     Math.round(routes.reduce((s, r) => s + r.total, 0) / 115),
@@ -224,6 +224,8 @@ export function traffic(roads: Road[], height: Height) {
       const x = a[0] + f * (b[0] - a[0]) - dz * offset,
         z = a[1] + f * (b[1] - a[1]) + dx * offset;
       obj.rotation.y = Math.atan2(dx * c.dir, dz * c.dir);
+      // Narrow streets (estimated widths can be about 2 m): slim the car so it stays on the ribbon.
+      obj.scale.set(Math.min(1, Math.max(0.75, r.width / 2.4)), 1, 1);
       obj.position.set(x, height(x, z) + 1.14, z);
       obj.updateMatrix();
       body.setMatrixAt(i, obj.matrix);

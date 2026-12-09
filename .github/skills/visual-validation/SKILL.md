@@ -12,6 +12,7 @@ Read `AGENTS.md` (Commands, "Before calling a change done") first. No test runne
 - **Routine browser checks take at most 60 seconds in total**, including server start and build.
 - **One browser at a time.** Never start a second while one is running.
 - **On timeout:** close the browser and related processes (dev/preview server, Chrome) and report the check as **not verified**.
+- **`--scenario baseline`** (P0.3 measurements + screenshots, light): run with `--preview --profile desktop` and then `--profile mobile` as separate invocations; results under SwiftShader are not GPU performance. `--expose-info` (with `--preview`/dev) sets `VITE_EXPOSE_RENDERER_INFO=1`; `--only renderinfo` records just `renderer.info` (default view, night, zoomed) without screenshots/frame/transfer capture.
 - **SwiftShader (software GL, the script default):** no heavy visual tests (`p1-1-shadows` pixel scenario, many frames, long waits). Smoke only; report the rest as unverified.
 - **No pixel-comparison algorithms.** Use screenshots + visual inspection, or an existing tool.
 - **Comprehensive tests only when the task explicitly requires them** (`--comprehensive`).
@@ -21,7 +22,7 @@ Read `AGENTS.md` (Commands, "Before calling a change done") first. No test runne
 - `npm run check:browser -- --scenario smoke` (desktop + mobile profiles, installed Chrome, 60 s global deadline; exit 3 = timeout). Or a Playwright MCP/browser tool if available. Else report **not verified** (section 8). `npm run build` alone proves only type-check and bundling.
 - Manual: `npm run dev` (URL incl. `/gemlik-live/`) or `npm run build` + `npm run preview` (use preview for the request check). Stop the server when done.
 - Ready: `#status` gets `hidden = true` once the city loads (on failure its text says "could not load"); also wait for non-empty `#summary`/`#coverage` (`#coverage` hidden at ≤720 px), fonts, and 2+ animation frames.
-- No query parameters or `window` debug hooks; drive the UI via DOM, pointer and keyboard only.
+- No query parameters or `window` debug hooks in normal builds; drive the UI via DOM, pointer and keyboard only. Sole exception: the opt-in `VITE_EXPOSE_RENDERER_INFO=1` build (`--expose-info`) exposes a read-only `window.__gemlikRenderInfo()`; never ship or measure "production" with it.
 
 ## 2. Viewports
 
@@ -50,7 +51,7 @@ Same machine, browser, flags, viewport, DPR 1, explicit hour, `#reset` + fixed z
 
 ## 6. Console, requests, performance
 
-Record console errors/warnings and failed requests. Request check on `preview`: everything must be same-origin under `/gemlik-live/`; flag any external request (AGENTS rule 11). `renderer.info` is not reachable; do not add a hook. Performance targets are OPEN (`docs/PROJECT_DECISIONS.md` §3): report raw numbers with browser, viewport, DPR and renderer, without judging.
+Record console errors/warnings and failed requests. Request check on `preview`: everything must be same-origin under `/gemlik-live/`; flag any external request (AGENTS rule 11). `renderer.info` is reachable only in an `--expose-info` build (local measurement build, not the production bundle); otherwise report it as not measured. Performance targets are OPEN (`docs/PROJECT_DECISIONS.md` §3): report raw numbers with browser, viewport, DPR and renderer, without judging.
 
 ## 7. Regression checklist
 

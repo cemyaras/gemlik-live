@@ -80,6 +80,19 @@ export function random(seed: number) {
     return seed / 4294967296;
   };
 }
+/**
+ * UTM grid convergence gamma in radians at (lon, lat) in degrees:
+ * gamma = atan(tan(dLon) * sin(lat)), dLon measured from the zone's central
+ * meridian (zone = floor((lon + 180) / 6) + 1). First-order spherical formula;
+ * the neglected terms are far below 0.001 deg inside one zone's central part.
+ * Positive east of the central meridian (northern hemisphere): grid bearing =
+ * true bearing - gamma, i.e. true north lies gamma to the WEST of grid north.
+ */
+export function gridConvergence(lon: number, lat: number) {
+  const centralMeridian = (Math.floor((lon + 180) / 6) + 1) * 6 - 183,
+    dLon = ((lon - centralMeridian) * Math.PI) / 180;
+  return Math.atan(Math.tan(dLon) * Math.sin((lat * Math.PI) / 180));
+}
 export function bounds(ring: Point[]) {
   let x0 = Infinity,
     z0 = Infinity,

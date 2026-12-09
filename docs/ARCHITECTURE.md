@@ -44,7 +44,7 @@ vite.config.ts       base path for GitHub Pages
 
 - Source CRS WGS84 -> **EPSG:32635 (UTM 35N)**, then the projected centre of the bbox is subtracted. Scene units are **metres**.
 - **X = east, Y = up, Z = south** (Z = origin_northing − northing). North is `-Z`.
-- Axes follow the UTM **grid**, not true north. At Gemlik the grid convergence is about 1.4°, so the study-area outline is a slightly skewed parallelogram (`vectors.outline`, 5 points) and true north differs from `-Z` by about 1.4°. `orientNorth()` points to grid north; the sun azimuth in `scene.ts` is computed in true east/north and mapped straight onto X/Z without correction (issue G5).
+- Axes follow the UTM **grid**, not true north. At the origin (29.154°E, 40.431°N, zone 35N, central meridian 27°E) the grid convergence is γ = +1.397° (`gridConvergence()` in `geography.ts`, γ = atan(tan Δλ · sin φ), derived at runtime from `origin`; pyproj agrees within 0.0001°). Grid bearing = true bearing − γ, so true north points γ west of `-Z`: true-north vector in scene axes = (−sin γ, −cos γ) in (X, Z). The study-area outline is a slightly skewed parallelogram (`vectors.outline`, 5 points). `scene.ts` rotates the true-east/north sun direction by γ into X/Z, and `orientNorth()` places the camera along the true meridian so true north is up. Check: `scripts/grid_convergence.py`.
 - Terrain grid: `terrain.x0/z0` are the scene coordinates of sample `[0,0]`, `dx/dz = 25`, row-major `elevations[j*width + i]`, z increasing southwards. `getHeight()` interpolates on the same triangle diagonal as the terrain mesh (`p,r,q` / `q,r,s`); keep these in sync or draped features float or sink.
 - Elevations are metres above EGM2008 (sea = 0). The sea surface is drawn at constant `y = 0.32` (visual choice, not data).
 - A single local origin is used. A much larger area will need a decision about origin handling (floating-point precision far from the origin).
@@ -55,7 +55,7 @@ vite.config.ts       base path for GitHub Pages
 
 - Polygons are `rings: [[x,z]...][]` (ring 0 exterior, rest holes, closed, 2-decimal metres).
 - `buildings[]`: `id`, `rings`, `height`, `heightSource` (`mapped` | `estimated from mapped floors` | `estimated`), `source` (`OpenStreetMap` | `Overture Maps`), optional `name`, `roofShape`, `overtureId`, `provider`, `heightProvider`. IDs: `w<wayId>`, `r<relationId>`, or Overture UUID; clipped extra pieces get `/<n>`. **IDs seed colours and roofs, so they must stay stable**, otherwise every building changes look.
-- `roads[]`: `id`, `path` [[x,z]...], `kind` (OSM highway), `width`, `widthSource`, `oneway`, `access`, optional `name`.
+- `roads[]`: `id`, `path` [[x,z]...], `kind` (OSM highway), `width` (mapped tag, or an estimate capped by building clearance), `widthSource`, `oneway`, `access`, optional `name`.
 - `areas[].kind`: `park | grass | wood | pedestrian | pier | sand | water`. `water[]` is the sea polygon derived from the OSM coastline.
 - `trees[]` is read by `vegetation()` but empty in the current extract.
 - `terrain.json`: `width`, `height`, `x0`, `z0`, `dx`, `dz`, `elevations[]`, plus source, datum, credit, tile URL and SHA-256, processing note.
@@ -69,6 +69,7 @@ A schema change must update, together: `pipeline/*.py` (including `validate`), t
 - Shadows: one directional light, `shadowMap.autoUpdate = false`. The map is refreshed only in `setHour` (solar angle change > 0.035 rad) and `setLayer`. Cars do not cast shadows (issue S1); anything that moves and casts a shadow shows a stale shadow unless an update is requested.
 - Camera: orthographic, home direction `(-0.61, 1.06, 1.14)`, zoom 0.48–15, pan clamped to the grid-aligned bounds. Pixel ratio capped at 1.75; shadow map 4096² (2048² on coarse pointers).
 - Time: `main.ts` advances the hour with `setInterval` (0.05 h per 150 ms while playing); `scene.ts` derives the sun from the **current real date** (declination, equation of time) and Türkiye time (UTC+3, meridian 45° E). The date is not exposed in the UI.
+- Measurement hook (opt-in): building with `VITE_EXPOSE_RENDERER_INFO=1` adds `window.__gemlikRenderInfo()` in `scene.ts`, returning a plain copy of `renderer.info.render`/`.memory` and the program count (nothing else is exposed). Without the flag Vite removes it, so normal, CI and deploy builds contain no hook. Used only by `scripts/browser-check.mjs --expose-info`; same-origin, base path unchanged.
 - Procedural randomness is deterministic: seed from `hash(item.id)` (`geography.ts`), never `Math.random()`.
 - Draping: areas at +0.18 m, roads +0.27–0.66 m, pier ≥ 1.2 m, using the same `getHeight` as the terrain mesh.
 

@@ -41,7 +41,7 @@ Two validators, both raise `ValueError`:
 
 ## Provenance (AGENTS rules 8–9; sources and licences: `DATA_SOURCES.md` §2–3)
 
-- Per feature: buildings `source`, `heightSource` (`mapped` | `estimated from mapped floors` | `estimated`), optional `provider`, `heightProvider`; roads `widthSource` (`mapped` | `estimated`; estimated width from `WIDTHS`, default 5.2 m).
+- Per feature: buildings `source`, `heightSource` (`mapped` | `estimated from mapped floors` | `estimated`), optional `provider`, `heightProvider`; roads `widthSource` (`mapped` | `estimated`; estimated width from `WIDTHS`/`default_width`, capped by building clearance, `DATA_SOURCES.md` §3).
 - `vectors.meta.attribution` and `terrain.credit` (`CREDIT` in `terrain.py`) must stay intact and visible in the UI. Terrain also records tile `url`/`sha256`, `source`, `verticalDatum`, `processing`.
 - Never relabel an estimate as `mapped`. A new derived attribute needs its own `...Source` field and a mapped/estimated/simulated label in the UI. New sources need a licence check first (rule 9, O5); do not state licence terms that are not in `DATA_SOURCES.md`.
 

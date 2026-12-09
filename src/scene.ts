@@ -3,7 +3,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { architecture } from "./buildings";
 import { landscape, vegetation } from "./landscape";
 import { boats, streets, traffic } from "./mobility";
-import { bounds } from "./geography";
+import { bounds, gridConvergence } from "./geography";
 import type { Building } from "./geography";
 import { dataset } from "./dataset";
 
@@ -29,6 +29,13 @@ export async function createCity(
     alpha: false,
     powerPreference: "high-performance",
   });
+  // Opt-in measurement hook (build-time flag, absent from normal builds): read-only plain copy of renderer.info.
+  if (import.meta.env.VITE_EXPOSE_RENDERER_INFO === "1")
+    (window as unknown as Record<string, unknown>).__gemlikRenderInfo = () => ({
+      render: { ...renderer.info.render },
+      memory: { ...renderer.info.memory },
+      programs: renderer.info.programs?.length ?? null,
+    });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
@@ -176,6 +183,10 @@ export async function createCity(
     decl = 0.4091 * Math.sin((2 * Math.PI * (day - 81)) / 365.25);
   const B = (2 * Math.PI * (day - 81)) / 364,
     eq = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);
+  // True north is `convergence` west of grid north (-Z); see ARCHITECTURE §3.
+  const convergence = gridConvergence(v.origin[0], v.origin[1]),
+    sinGamma = Math.sin(convergence),
+    cosGamma = Math.cos(convergence);
   const dusk = new T.Color("#f5ba82"),
     noon = new T.Color("#fff1d6"),
     night = new T.Color("#293e46"),
@@ -185,10 +196,13 @@ export async function createCity(
   function setHour(hour: number) {
     const angle =
       ((hour - 12 + (v.origin[0] - 45) / 15 + eq / 60) * Math.PI) / 12;
-    const east = -Math.cos(decl) * Math.sin(angle),
-      north =
+    const trueEast = -Math.cos(decl) * Math.sin(angle),
+      trueNorth =
         Math.cos(lat) * Math.sin(decl) -
         Math.sin(lat) * Math.cos(decl) * Math.cos(angle);
+    // Rotate true east/north into the UTM grid axes (X east, -Z north).
+    const east = trueEast * cosGamma - trueNorth * sinGamma,
+      north = trueEast * sinGamma + trueNorth * cosGamma;
     const vertical =
       Math.sin(lat) * Math.sin(decl) +
       Math.cos(lat) * Math.cos(decl) * Math.cos(angle);
@@ -311,10 +325,12 @@ export async function createCity(
     reset: home,
     orientNorth: () => {
       const d = camera.position.clone().sub(controls.target);
+      // Camera south of the target along the true meridian: true north is up.
+      const run = Math.hypot(d.x, d.z);
       camera.position.set(
-        controls.target.x,
+        controls.target.x + run * sinGamma,
         camera.position.y,
-        controls.target.z + Math.hypot(d.x, d.z),
+        controls.target.z + run * cosGamma,
       );
       controls.update();
     },

@@ -32,18 +32,18 @@ The Orchestrator decides status changes and delegates the edit to Worker, which 
 | --- | --- | --- | --- | --- |
 | P0.1 | TODO | P0 | – | |
 | P0.2 | TODO | P0 | – | |
-| P0.3 | TODO | P0 | – | |
+| P0.3 | DONE | P0 | – | baseline measurements started 2026-12-09; local preview build, software GL; Raw numbers + screenshots in docs/baseline/ (desktop 1440x900 and mobile 390x844 emulated, Chrome 158, local vite preview build, NOT the deployed site; software rendering SwiftShader, so frame time/memory not representative of real GPU); startup, transfer, heap, frame time, renderer.info (calls/triangles/geometries/textures via opt-in VITE_EXPOSE_RENDERER_INFO hook, absent from normal build); screenshots day/dusk/night/zoomed; no thresholds invented; artifacts .harness/artifacts/P0.3-BASELINE-20261209T121004Z/round-1,round-2; no independent Reviewer. Not measured: real GPU, iOS Safari, Android, throttled network. |
 | P0.4 | TODO | P0 | – | Owner chooses licence |
 | P0.5 | TODO | P0 | – | |
 | P0.6 | TODO | P0 | – | |
 | P0.7 | TODO | P0 | – | |
 | P0.8 | TODO | P0 | – | Ask owner before deleting anything |
 | P1.1 | DONE | P1 early | P0.3 (soft) | Owner chose option B (cars stop casting shadows) 2026-12-09; build ✓ 2026-12-09; browser check pending; Owner chose option B (cars stop casting shadows) 2026-12-09; 71d8e95 removes car castShadow; build ✓; Reviewer APPROVE-WITH-GAPS (.harness/artifacts/P1.1-BROWSER-20261209T113000Z/round-1 and P1.1-VERIFY-20261209T112000Z/round-1): desktop+mobile browser check passed on preview, pre-fix control ghost ratio 0.471/0.228 vs fixed 0.038/0.049 (pixel check is heuristic), smoke + same-origin ✓, 0 console errors. Not verified: iOS Safari, real GPU, other hours, 1280×720. |
-| P1.2 | TODO | P1 early | P0.3 (soft) | |
+| P1.2 | IN_REVIEW | P1 early | P0.3 (soft) | road width calibration started 2026-12-09; Road-building overlap (scripts/road_building_overlap.py) 5,628 -> 364 m² road-only (10,793 -> 637 m² with shoulders); secondary 9 / tertiary 6.8 m kept; ids identical, vectors.json deterministic (2 runs same sha256); verify-only + build + smoke ✓; Reviewer APPROVE-WITH-GAPS (round 1-2), round-3 fixes (pedestrian floor, clearance histogram) not re-reviewed; artifacts .harness/artifacts/P1.2-20261209T140000Z/round-1..3. Open: visual check of narrow streets/cars not done (SwiftShader policy), residential median 2.1 m mostly at floor, residential<service inversion, 'near zero' = 94% reduction awaiting owner acceptance |
 | P1.3 | TODO | P1 | P0.3 (soft) | |
 | P1.4 | TODO | P1 | P0.3 (soft) | |
 | P1.5 | TODO | P1 | P0.3 (soft) | |
-| P1.6 | TODO | P1 early | P0.3 (soft) | |
+| P1.6 | DONE | P1 early | P0.3 (soft) | grid convergence for compass and sun azimuth started 2026-12-09; gridConvergence(lon,lat) in src/geography.ts; γ=+1.397° at origin (TS 1.397319° vs pyproj 1.397323°, scripts/grid_convergence.py PASS); sun azimuth rotated into grid axes, orientNorth() aligns to true meridian; build ✓; smoke ✓ desktop+mobile; artifacts .harness/artifacts/P1.6-20261209T153000Z/round-1; no independent Reviewer. Not verified: shadow/N alignment visually in a browser (SwiftShader policy); convergence variation across area (~0.003°) ignored; home view still grid-aligned |
 | P1.7 | TODO | P1 early | P0.3 (soft) | |
 | P1.8 | TODO | P1 | P0.3 (soft) | |
 | P1.9 | TODO | P1 | P0.3 (soft) | |
