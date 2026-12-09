@@ -1,6 +1,59 @@
 import * as T from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Area, Road, Vectors, Point, Height } from "./geography";
-import { Triangles, bounds, contains, random } from "./geography";
+import { Triangles, bounds, contains, hash, random } from "./geography";
+
+// Promenade street furniture templates (estimated look from owner-supplied reference photographs): each is one merged
+// vertex-coloured geometry drawn as one InstancedMesh. Local frame: +z = front, origin on the ground.
+function furniture(parts: [T.BufferGeometry, string, number, number, number][]) {
+  const c = new T.Color(),
+    list = parts.map(([g, hex, x, y, z]) => {
+      g.translate(x, y, z);
+      c.set(hex);
+      const n = g.attributes.position.count,
+        a = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+      g.setAttribute("color", new T.BufferAttribute(a, 3));
+      return g.index ? g.toNonIndexed() : g;
+    }),
+    merged = mergeGeometries(list)!;
+  list.forEach((g) => g.dispose());
+  return merged;
+}
+const box = (w: number, h: number, d: number) => new T.BoxGeometry(w, h, d);
+const cyl = (r0: number, r1: number, h: number, s = 6) => new T.CylinderGeometry(r0, r1, h, s);
+const furnitureGeometry = {
+  // Double-arm street lamp: pole, cross arm across the path, a lamp head at each end.
+  lamp: () =>
+    furniture([
+      [cyl(0.08, 0.11, 5.2), "#3a3d42", 0, 2.6, 0],
+      [box(2.6, 0.08, 0.08), "#3a3d42", 0, 5.1, 0],
+      [box(0.5, 0.1, 0.22), "#e8e3d2", -1.3, 5.02, 0],
+      [box(0.5, 0.1, 0.22), "#e8e3d2", 1.3, 5.02, 0],
+    ]),
+  // Wooden-slat bench with a dark metal frame; the backrest is behind (-z).
+  bench: () =>
+    furniture([
+      [box(1.7, 0.06, 0.45), "#6b4a35", 0, 0.45, 0.05],
+      [box(1.7, 0.34, 0.05), "#6b4a35", 0, 0.74, -0.2],
+      [box(0.06, 0.45, 0.5), "#33363a", -0.75, 0.22, 0],
+      [box(0.06, 0.45, 0.5), "#33363a", 0.75, 0.22, 0],
+    ]),
+  // Closed cream umbrella on a weighted base.
+  umbrella: () =>
+    furniture([
+      [cyl(0.03, 0.03, 2.5), "#f4f2ec", 0, 1.25, 0],
+      [cyl(0.2, 0.02, 1.7, 7), "#e7dcc6", 0, 2.1, 0],
+      [box(0.8, 0.14, 0.8), "#d8d6cf", 0, 0.07, 0],
+    ]),
+  // Small cafe kiosk with a green pyramid roof.
+  kiosk: () =>
+    furniture([
+      [box(3, 2.2, 2.4), "#ddd5c2", 0, 1.1, 0],
+      [new T.ConeGeometry(2.9, 0.9, 4).rotateY(Math.PI / 4), "#4f8a55", 0, 2.65, 0],
+      [box(1.6, 0.9, 0.05), "#8a6a4a", 0, 1.3, 1.22],
+    ]),
+};
 
 const paths = new Set([
   "footway",
@@ -76,7 +129,23 @@ export function streets(
 ) {
   const group = new T.Group(),
     surface = new Triangles(),
-    coast = coastline(water, bounds);
+    coast = coastline(water, bounds),
+    // Promenade props (estimated positions, seeded per road id): rock blocks and furniture instances.
+    rocks: { m: T.Matrix4; c: T.Color }[] = [],
+    props = {
+      lamp: [] as T.Matrix4[],
+      bench: [] as T.Matrix4[],
+      umbrella: [] as T.Matrix4[],
+      kiosk: [] as T.Matrix4[],
+    },
+    o = new T.Object3D(),
+    put = (list: T.Matrix4[], x: number, y: number, z: number, yaw: number, s = 1) => {
+      o.position.set(x, y, z);
+      o.rotation.set(0, yaw, 0);
+      o.scale.setScalar(s);
+      o.updateMatrix();
+      list.push(o.matrix.clone());
+    };
   for (const r of roads) {
     const path = r.path.filter(
       (v, i, list) => i === 0 || length(v, list[i - 1]) > 0.01,
@@ -121,9 +190,25 @@ export function streets(
         );
       });
     seaward = seaward >= 0 ? 1 : -1;
+    // Promenade variants (estimated): dark grey stone slabs (flag 1) or pinkish-beige interlocking pavers (flag 3),
+    // chosen per road id; a light border band (flag 2) with a red edge line runs along both sides.
+    const pr = random(hash(r.id + ":promenade")),
+      pink = pr() < 0.45,
+      band = new T.Color("#d2d2cd"),
+      redLine = new T.Color("#b8574e"),
+      concrete = { top: new T.Color("#d6d4cc"), sea: new T.Color("#aeaca4"), land: new T.Color("#bfbdb5") },
+      pitch = { lamp: 24, bench: 34, umbrella: 28, kiosk: 130 },
+      next = {
+        lamp: pr() * pitch.lamp,
+        bench: pr() * pitch.bench,
+        umbrella: pr() * pitch.umbrella,
+        kiosk: 40 + pr() * pitch.kiosk,
+      };
     const base = new T.Color(
         promenade
-          ? "#efe6d3"
+          ? pink
+            ? "#d9c0ae"
+            : "#6c6f74"
           : walk
             ? "#e4d8c1"
             : pedestrian
@@ -135,6 +220,8 @@ export function streets(
       pave = new T.Color("#d4cebe"),
       gutter = base.clone().multiplyScalar(0.84),
       paint = new T.Color("#e6dcc0"),
+      edgeLine = new T.Color("#ecebe4"), // white edge line (estimated)
+      kerbTrim = new T.Color("#4d8a63"), // green-painted kerb top (owner-supplied reference photographs; main roads only)
       solid =
         r.kind === "primary" || r.kind === "trunk" || r.kind === "motorway",
       roadY = pedestrian ? 0.27 : main ? 0.56 : 0.43;
@@ -190,6 +277,10 @@ export function streets(
         surface.add(p, s, r, c, undefined, 0);
         surface.add(p, r, q, c, undefined, 0);
       };
+      const wallHere =
+        promenade &&
+        coast((a[0] + b[0]) / 2 + (n[0] + m[0]) * 0.5 * seaward * w, (a[1] + b[1]) / 2 + (n[1] + m[1]) * 0.5 * seaward * w) <
+          9;
       for (let j = 0; j < steps; j++) {
         const lo = j / steps,
           hi = (j + 1) / steps;
@@ -199,6 +290,8 @@ export function streets(
             const near = side * w,
               far = side * (w + edge);
             face(lo, hi, near, roadY, roadY + 0.14, curb);
+            if (main)
+              strip(lo, hi, Math.min(near, side * (w + 0.12)), Math.max(near, side * (w + 0.12)), roadY + 0.18, kerbTrim);
             strip(
               lo,
               hi,
@@ -220,7 +313,7 @@ export function streets(
           strip(lo, hi, -w - edge, -w, 0.33, shoulder);
           strip(lo, hi, w, w + edge, 0.33, shoulder);
         }
-        strip(lo, hi, -w, w, roadY, base, promenade ? 1 : 0);
+        strip(lo, hi, -w, w, roadY, base, promenade ? (pink ? 3 : 1) : 0);
         if (promenade) {
           // Kerb line along the water edge: a raised ledge on the seaward side only.
           const edgeAt = seaward * w,
@@ -234,6 +327,43 @@ export function streets(
             roadY + 0.1,
             curb,
           );
+          // Light border band (flag 2) with a red edge line on both sides; the seaward one sits inside the ledge.
+          for (const side of [-1, 1]) {
+            const o0 = side * (w - (side === seaward ? 0.18 : 0)),
+              o1 = o0 - side * 0.34;
+            strip(lo, hi, Math.min(o0, o1), Math.max(o0, o1), roadY + 0.05, band, 2);
+            const o2 = o1 - side * 0.07;
+            strip(lo, hi, Math.min(o1, o2), Math.max(o1, o2), roadY + 0.06, redLine);
+          }
+          if (wallHere) {
+            // Concrete sea wall on the seaward edge (kerb ledge side): top, sea face and land face.
+            const wo = seaward * w,
+              wf = seaward * (w + 0.45),
+              top = roadY + 0.55;
+            strip(lo, hi, Math.min(wo, wf), Math.max(wo, wf), top, concrete.top);
+            face(lo, hi, wf, -0.7, top, concrete.sea);
+            face(lo, hi, wo, roadY + 0.1, top, concrete.land);
+            // Rock breakwater blocks in front of the wall (instanced, seeded per road).
+            for (let k = 0; k < 2; k++) {
+              const t = lo + (hi - lo) * pr(),
+                off = seaward * (w + 0.8 + pr() * 2.8),
+                s = 0.7 + pr() * 1.1,
+                tone = 0.78 + pr() * 0.3,
+                yaw = pr() * 6.28,
+                p = vertex(t, off, 0);
+              o.position.set(p[0], Math.max(p[1], 0.2) + s * 0.12, p[2]);
+              o.rotation.set(pr() * 0.6, yaw, pr() * 0.6);
+              o.scale.set(s * 1.25, s * 0.7, s);
+              o.updateMatrix();
+              rocks.push({ m: o.matrix.clone(), c: new T.Color(0x8a8880).multiplyScalar(tone) });
+            }
+          }
+        } else if (main && !pedestrian && r.width >= 6) {
+          // White edge lines just inside the kerb/gutter (estimated marking, not mapped).
+          for (const side of [-1, 1]) {
+            const o0 = side * (w - 0.5);
+            strip(lo, hi, Math.min(o0, o0 - side * 0.13), Math.max(o0, o0 - side * 0.13), roadY + 0.07, edgeLine);
+          }
         }
       }
       // Centre line on main roads only: solid on primary and above, dashed on secondary/tertiary.
@@ -252,6 +382,26 @@ export function streets(
             roadY + 0.08,
             paint,
           );
+        }
+      }
+      // Promenade furniture at estimated positions along the path (seeded per road id; none of it is mapped).
+      if (promenade) {
+        const nrm = (t: number): Point => [n[0] + t * (m[0] - n[0]), n[1] + t * (m[1] - n[1])];
+        for (const kind of ["lamp", "bench", "umbrella", "kiosk"] as const) {
+          while (next[kind] < travelled + len) {
+            const t = Math.max(0, (next[kind] - travelled) / len),
+              [nx, nz] = nrm(t),
+              nl = Math.hypot(nx, nz) || 1,
+              ux = (nx / nl) * seaward,
+              uz = (nz / nl) * seaward, // unit vector towards the sea
+              side = kind === "bench" ? w - 0.75 : kind === "lamp" ? -(w - 0.25) : -(w + (kind === "kiosk" ? 2.4 : 1.3)),
+              p = vertex(t, seaward * side, 0.2);
+            if (kind === "lamp") put(props.lamp, p[0], p[1], p[2], Math.atan2(-uz, ux));
+            else if (kind === "bench") put(props.bench, p[0], p[1], p[2], Math.atan2(ux, uz));
+            else if (kind === "umbrella") put(props.umbrella, p[0], p[1], p[2], pr() * 6.28);
+            else put(props.kiosk, p[0], p[1], p[2], Math.atan2(ux, uz));
+            next[kind] += pitch[kind] * (0.8 + pr() * 0.4);
+          }
         }
       }
       travelled += len;
@@ -284,17 +434,68 @@ export function streets(
           "#include <color_fragment>",
           `#include <color_fragment>
 	if (vPave > .5) {
-		vec2 cell = vPos / vec2(.6, .3);
-		cell.x += floor(cell.y) * .5;
-		vec2 f = fract(cell);
-		float h = fract(sin(dot(floor(cell), vec2(127.1, 311.7))) * 43758.5453);
-		float fade = 1. - smoothstep(.25, .7, max(fwidth(cell.x), fwidth(cell.y)));
-		float grout = 1. - smoothstep(.0, .09, min(f.x, f.y));
-		diffuseColor.rgb *= 1. + fade * ((h - .5) * .08 - grout * .09);
+		float kind = floor(vPave + .5); // 1 dark stone slabs, 2 border band, 3 pink interlocking pavers
+		if (kind < 1.5) {
+			vec2 cell = vPos / vec2(.9, .45);
+			cell.x += floor(cell.y) * .5;
+			vec2 f = fract(cell);
+			float h = fract(sin(dot(floor(cell), vec2(127.1, 311.7))) * 43758.5453);
+			float fade = 1. - smoothstep(.25, .7, max(fwidth(cell.x), fwidth(cell.y)));
+			float grout = 1. - smoothstep(.0, .07, min(f.x, f.y));
+			diffuseColor.rgb *= 1. + fade * ((h - .5) * .26 - grout * .16);
+		} else if (kind < 2.5) {
+			vec2 cell = vPos / .26;
+			vec2 id = floor(cell);
+			float chk = mod(id.x + id.y, 2.);
+			float h = fract(sin(dot(id, vec2(41.3, 289.1))) * 43758.5453);
+			float fade = 1. - smoothstep(.3, .8, max(fwidth(cell.x), fwidth(cell.y)));
+			diffuseColor.rgb *= 1. + fade * (chk * .1 - .1 + (h - .5) * .12);
+		} else {
+			vec2 q = vec2(vPos.x + vPos.y, vPos.x - vPos.y) / .62;
+			vec2 f = fract(q);
+			float h = fract(sin(dot(floor(q), vec2(127.1, 311.7))) * 43758.5453);
+			float fade = 1. - smoothstep(.25, .7, max(fwidth(q.x), fwidth(q.y)));
+			float grout = 1. - smoothstep(.0, .07, min(f.x, f.y));
+			diffuseColor.rgb *= 1. + fade * ((h - .5) * .1 - grout * .13);
+		}
 	}`,
         );
     };
     group.add(surface.mesh(mat));
+  }
+  if (rocks.length) {
+    const m = new T.InstancedMesh(
+      new T.IcosahedronGeometry(0.5, 0),
+      new T.MeshStandardMaterial({ roughness: 1, flatShading: true }),
+      rocks.length,
+    );
+    rocks.forEach((it, i) => {
+      m.setMatrixAt(i, it.m);
+      m.setColorAt(i, it.c);
+    });
+    m.name = "breakwater rocks (estimated)";
+    m.castShadow = true;
+    group.add(m);
+  }
+  const looks = {
+    lamp: furnitureGeometry.lamp,
+    bench: furnitureGeometry.bench,
+    umbrella: furnitureGeometry.umbrella,
+    kiosk: furnitureGeometry.kiosk,
+  };
+  for (const kind of ["lamp", "bench", "umbrella", "kiosk"] as const) {
+    const list = props[kind];
+    if (!list.length) continue;
+    const m = new T.InstancedMesh(
+      looks[kind](),
+      new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }),
+      list.length,
+    );
+    list.forEach((mx, i) => m.setMatrixAt(i, mx));
+    m.name = `promenade ${kind} (estimated)`;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
   }
   return group;
 }

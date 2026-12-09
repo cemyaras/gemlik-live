@@ -1,4 +1,5 @@
 import * as T from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { bounds, hash, random, Triangles, triangulate } from "./geography";
 import type { Area, Building, Height, Point } from "./geography";
 
@@ -11,7 +12,17 @@ import type { Area, Building, Height, Point } from "./geography";
 export const LANDMARK_TEXT = {
   mosque: "Mosque",
   mosqueDetail: "Dome and minaret(s): estimated detail, not mapped",
+  clockKind: "Landmark (OSM point)",
+  clockSource: "OpenStreetMap · n11278530111 (mapped position, tagged as memorial)",
+  clockHeight: "~13 m · estimated height",
+  clockDetail: "Clock tower (identified from owner-supplied reference photographs): detail estimated, not mapped",
 };
+
+// "Saat Kulesi": OSM node n11278530111 (historic=memorial; the owner's reference photographs show a clock tower).
+// vectors.json carries no point features, so the position is placed from the node's lat/lon with the project
+// projection (UTM 35N minus the projected bbox centre 29.154 E / 40.431 N; same maths as pipeline/vectors.py `local`):
+// lat 40.4318172, lon 29.1553894 -> x 115.65, z -93.59. Size, shape and colours are estimated (appearance only).
+export const CLOCK_TOWER = { id: "n11278530111", name: "Saat Kulesi", x: 115.65, z: -93.59, height: 13.2 };
 
 // OSM ways tagged amenity=place_of_worship + religion=muslim (building=mosque, one plain building=yes). vectors.json
 // carries no tags other than `name`, so the ids are listed here instead of changing the data schema.
@@ -90,7 +101,7 @@ export function mosqueDetails(items: Building[], height: Height) {
         y0 = Math.min(height(x, z), base) - 0.5,
         H = Math.max(item.height + 7, 20 + rand() * 7) + (base - y0); // estimated total height above its foot
       const wall = "#f3ecdb",
-        cap = "#8e9996",
+        cap = "#5a4034", // dark-brown conical cap (owner-supplied reference photographs)
         trim = "#c8b896";
       put(parts.cyl, x, y0 + 2.25, z, 1.95, 4.5, 1.95, wall); // square-ish base, drawn round
       put(parts.cyl, x, y0 + H * 0.34, z, 1.15, H * 0.68, 1.15, wall); // shaft
@@ -123,6 +134,74 @@ export function mosqueDetails(items: Building[], height: Height) {
     group.add(m);
   }
   return group;
+}
+
+/** Clock tower on a round planter: one merged vertex-coloured mesh (1 draw call), pickable via userData.owners. */
+export function clockTower(height: Height) {
+  const { x: cx, z: cz } = CLOCK_TOWER,
+    y0 = height(cx, cz),
+    rand = random(hash(CLOCK_TOWER.id + ":clock")),
+    parts: T.BufferGeometry[] = [],
+    col = new T.Color();
+  // Local frame: tower axis at the origin; `yaw` turns the part around the axis; then translated to the ground.
+  const add = (g: T.BufferGeometry, hex: string, x: number, y: number, z: number, yaw = 0) => {
+    g.translate(x, y, z);
+    g.rotateY(yaw);
+    g.translate(cx, y0, cz);
+    col.set(hex);
+    const n = g.attributes.position.count,
+      c = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) c.set([col.r, col.g, col.b], i * 3);
+    g.setAttribute("color", new T.BufferAttribute(c, 3));
+    parts.push(g.index ? g.toNonIndexed() : g);
+  };
+  const white = "#f3f1ea",
+    blue = "#2f5fb0",
+    dark = "#3c3f45";
+  add(new T.CylinderGeometry(3.6, 3.6, 0.7, 20), "#c8c2b4", 0, 0.35, 0); // round planter
+  add(new T.CylinderGeometry(3.3, 3.3, 0.06, 20), "#5d4a36", 0, 0.72, 0); // soil
+  const flowers = ["#c8372d", "#e8b82a", "#d9505a", "#e6c23a"];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + rand() * 0.3,
+      r = 2.2 + rand() * 0.9;
+    add(new T.IcosahedronGeometry(0.3 + rand() * 0.12, 0), flowers[Math.floor(rand() * flowers.length)], Math.cos(a) * r, 0.9, Math.sin(a) * r);
+  }
+  add(new T.BoxGeometry(3, 0.9, 3), "#e9e6dc", 0, 1.15, 0); // plinth
+  add(new T.BoxGeometry(2.2, 3, 2.2), white, 0, 3.1, 0); // base block (y 1.6-4.6)
+  add(new T.BoxGeometry(1.8, 3.8, 1.8), white, 0, 6.5, 0); // shaft (4.6-8.4)
+  for (let k = 0; k < 4; k++) {
+    const yaw = (k * Math.PI) / 2;
+    for (const ox of [-0.5, 0.5]) add(new T.BoxGeometry(0.2, 3.2, 0.08), blue, ox, 6.5, 0.92, yaw); // blue stripes
+    add(new T.BoxGeometry(0.26, 2.4, 0.08), "#5f8a4e", 0, 6.5, 0.93, yaw); // laurel relief (estimated)
+    add(new T.BoxGeometry(0.2, 2.2, 0.08), blue, -0.5, 3.1, 1.12, yaw);
+    add(new T.BoxGeometry(0.2, 2.2, 0.08), blue, 0.5, 3.1, 1.12, yaw);
+    add(new T.CylinderGeometry(0.9, 0.9, 0.06, 16).rotateX(Math.PI / 2), dark, 0, 9.6, 1.17, yaw); // clock rim
+    add(new T.CylinderGeometry(0.78, 0.78, 0.06, 16).rotateX(Math.PI / 2), "#fbfaf4", 0, 9.6, 1.2, yaw); // clock face
+    add(new T.BoxGeometry(0.07, 0.55, 0.04), dark, 0, 9.8, 1.25, yaw); // hands
+    add(new T.BoxGeometry(0.42, 0.07, 0.04), dark, 0.15, 9.6, 1.25, yaw);
+  }
+  add(new T.BoxGeometry(2.3, 2.4, 2.3), white, 0, 9.6, 0); // clock head (8.4-10.8)
+  add(new T.ConeGeometry(1.75, 0.8, 4).rotateY(Math.PI / 4), "#6d7378", 0, 11.2, 0); // cap
+  add(new T.CylinderGeometry(0.06, 0.06, 1.1, 6), dark, 0, 12.1, 0); // anchor finial: shank, stock, ring
+  add(new T.BoxGeometry(0.6, 0.07, 0.07), dark, 0, 12.4, 0);
+  add(new T.TorusGeometry(0.13, 0.03, 5, 10), dark, 0, 12.8, 0);
+  const geo = mergeGeometries(parts)!;
+  parts.forEach((g) => g.dispose());
+  const mesh = new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }));
+  mesh.name = "clock tower (mapped point, estimated detail)";
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  // Picking: a pseudo building record so the inspection card can state provenance (rule 8).
+  const record: Building = {
+    id: CLOCK_TOWER.id,
+    rings: [],
+    height: CLOCK_TOWER.height,
+    heightSource: "estimated",
+    source: "OpenStreetMap",
+    name: CLOCK_TOWER.name,
+  };
+  mesh.userData.owners = new Array<Building>(geo.attributes.position.count / 3).fill(record);
+  return mesh;
 }
 
 function plankTexture() {

@@ -434,6 +434,10 @@ async function runCloseup(page, ctx) {
     ["pier", centre(vec.areas, "w77362926"), 6],
     ["park-trees", centre(vec.areas, "w393247749"), 8],
     ["park-trees-near", centre(vec.areas, "w393247749"), 14],
+    // Clock tower (OSM node n11278530111, placed from lat/lon, not in vectors.json) and two waterfront promenade stretches.
+    ["clock-tower", [115.65, -93.59], 12],
+    ["promenade", vec.roads.find((r) => r.id === "w1217216668/0").path.reduce((p, q, i, l) => (i === Math.floor(l.length / 2) ? q : p)), 12],
+    ["promenade-wide", vec.roads.find((r) => r.id === "w1217216676/0").path.reduce((p, q, i, l) => (i === Math.floor(l.length / 2) ? q : p)), 5],
   ];
   await withControls(page, async () => {
     if ((await page.locator("#cycle").getAttribute("aria-pressed")) === "true") await page.locator("#cycle").click();

@@ -2,7 +2,7 @@ import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { architecture } from "./buildings";
 import { landscape, vegetation } from "./landscape";
-import { isMosque, LANDMARK_TEXT, mosqueDetails } from "./landmarks";
+import { CLOCK_TOWER, clockTower, isMosque, LANDMARK_TEXT, mosqueDetails } from "./landmarks";
 import { boats, streets, traffic } from "./mobility";
 import { bounds, gridConvergence } from "./geography";
 import type { Building } from "./geography";
@@ -75,7 +75,7 @@ export async function createCity(
     build = architecture(v.buildings, land.height),
     trees = vegetation(v, land.height);
   // Landmark detail rides on the Buildings layer; added after the existing building draws.
-  build.group.add(mosqueDetails(v.buildings, land.height));
+  build.group.add(mosqueDetails(v.buildings, land.height), clockTower(land.height));
   const roads = streets(v.roads, land.height, v.water, v.bounds),
     cars = traffic(v.roads, land.height),
     fleet = boats(v);
@@ -348,6 +348,14 @@ export async function createCity(
     const item = hit.object.userData.owners[hit.faceIndex] as Building;
     const provenance = item.heightSource.replace(/[_-]/g, " ");
     const mosque = isMosque(item);
+    if (item.id === CLOCK_TOWER.id) {
+      onInspect({
+        title: item.name || "Clock tower",
+        kind: LANDMARK_TEXT.clockKind,
+        details: [LANDMARK_TEXT.clockSource, LANDMARK_TEXT.clockHeight, LANDMARK_TEXT.clockDetail],
+      });
+      return;
+    }
     onInspect({
       title: item.name || (mosque ? LANDMARK_TEXT.mosque : "Building"),
       kind: "Building footprint",

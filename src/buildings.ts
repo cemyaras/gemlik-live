@@ -245,8 +245,8 @@ export function architecture(items: Building[], height: Height) {
 				float course = fract(dn);
 				float rib = .5 + .5 * cos(6.2832 * ac);
 				float tile = dtHash(vec2(floor(ac), floor(dn)) + rSeed * 40.);
-				float s = (1. - .2 * (1. - smoothstep(0., .2, course))) * (.88 + .12 * rib) * (.93 + .14 * tile);
-				rShade = mix(.93, s, 1. - smoothstep(.1, .3, rFw));
+				float s = (1. - .2 * (1. - smoothstep(0., .2, course))) * (.8 + .2 * rib) * (.92 + .16 * tile);
+				rShade = mix(.91, s, 1. - smoothstep(.14, .36, rFw));
 			} else if (rn.y > .985) {
 				// flat roof: tar / membrane blotches and roll seams
 				float blot = dtFbm(vWP.xz * .55 + rSeed * 30.);
