@@ -432,6 +432,14 @@ async function runCloseup(page, ctx) {
   const views = [
     ["mosque-asim-kocabiyik", centre(vec.buildings, "w749755666"), 9],
     ["mosque-balik-pazari", centre(vec.buildings, "w1378080523"), 11],
+    ["mosque-w317347366", centre(vec.buildings, "w317347366"), 9],
+    ["mosque-w393247750", centre(vec.buildings, "w393247750"), 9],
+    ["mosque-emetullah", centre(vec.buildings, "w458084789"), 9],
+    ["mosque-w1378078003", centre(vec.buildings, "w1378078003"), 9],
+    // District clusters (ids from scripts/facade-stats.mjs): waterfront block, commercial core, hillside street.
+    ["zone-waterfront", centre(vec.buildings, "w1378080861"), 8],
+    ["zone-commercial", centre(vec.buildings, "w1378078160"), 8],
+    ["zone-hillside", centre(vec.buildings, "w1378079863"), 8],
     ["pier", centre(vec.areas, "w77362926"), 6],
     ["park-trees", centre(vec.areas, "w393247749"), 8],
     ["park-trees-near", centre(vec.areas, "w393247749"), 14],

@@ -38,83 +38,192 @@ const MOSQUES = [
 ];
 export const isMosque = (b: Building) => MOSQUES.includes(b.id.split("/")[0]);
 
-/** Dome + minaret(s) for mosque footprints: three InstancedMesh draw calls in total. */
+// Estimated palettes (appearance only). Dome material, drum/wall tint and minaret cap colour vary per mosque.
+const DOMES = ["#8e9996", "#6f7a80", "#6fa08e"]; // lead grey, dark lead, weathered copper green
+const WALLS = ["#e6dcc6", "#d8c9a8", "#cfc6b4", "#e9e2d2"]; // plaster / pale stone tints
+const CAPS = ["#5a4034", "#5a4034", "#4b372e", "#5b6064"]; // mostly dark brown (owner photo), some grey lead
+
+/**
+ * Dome(s), minaret(s) and optional porch / courtyard wall for mosque footprints: five InstancedMesh draw calls in
+ * total. Everything is derived from the footprint (oriented box from the longest edge: area, aspect, orientation) and
+ * hash(id + name); nothing here is surveyed.
+ */
 export function mosqueDetails(items: Building[], height: Height) {
   const group = new T.Group();
   group.name = "mosque details (estimated)";
+  type Part = { m: T.Matrix4; c: T.Color };
   const parts = {
-    cyl: [] as { m: T.Matrix4; c: T.Color }[],
-    cone: [] as { m: T.Matrix4; c: T.Color }[],
-    dome: [] as { m: T.Matrix4; c: T.Color }[],
+    cyl: [] as Part[],
+    cone: [] as Part[],
+    dome: [] as Part[],
+    oct: [] as Part[], // 8-sided prisms: faceted shafts and drums
+    box: [] as Part[], // porches and courtyard walls
   };
   const o = new T.Object3D();
   const put = (
-    list: { m: T.Matrix4; c: T.Color }[],
-    x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: string,
+    list: Part[],
+    x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: string, yaw = 0,
   ) => {
     o.position.set(x, y, z);
     o.scale.set(sx, sy, sz);
+    o.rotation.set(0, yaw, 0);
     o.updateMatrix();
     list.push({ m: o.matrix.clone(), c: new T.Color(hex) });
   };
   for (const item of items.filter(isMosque)) {
     const ring = item.rings[0].slice(0, -1);
     if (ring.length < 3) continue;
-    const [x0, z0, x1, z1] = bounds(item.rings[0]),
-      cx = (x0 + x1) / 2,
-      cz = (z0 + z1) / 2,
-      base = height(cx, cz),
-      roofY = base + item.height;
-    let area = 0;
+    const [x0, z0, x1, z1] = bounds(item.rings[0]);
+    let area = 0,
+      best = 0,
+      ux = 1,
+      uz = 0;
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i],
-        b = ring[(i + 1) % ring.length];
+        b = ring[(i + 1) % ring.length],
+        len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       area += a[0] * b[1] - b[0] * a[1];
+      if (len > best) {
+        best = len;
+        ux = (b[0] - a[0]) / len;
+        uz = (b[1] - a[1]) / len;
+      }
     }
     area = Math.abs(area) / 2;
-    const rand = random(hash(item.id + ":mosque"));
-    // Central dome on a short drum, sized from the footprint (estimated).
-    const r = Math.min(6.5, Math.max(2.2, Math.sqrt(area) * 0.2)),
-      drum = r * 0.45;
-    put(parts.cyl, cx, roofY - 0.6 + (drum + 0.6) / 2, cz, r * 1.02, drum + 0.6, r * 1.02, "#e6dcc6");
-    put(parts.dome, cx, roofY + drum, cz, r, r * 0.88, r, rand() < 0.5 ? "#8e9996" : "#a0a9a4");
-    put(parts.cone, cx, roofY + drum + r * 0.88 + 0.6, cz, 0.22, 1.5, 0.22, "#c9a85a");
-    // Minarets: the footprint corner farthest from the centre, plus a second on larger buildings.
-    const corners = ring
-      .map((p) => ({ p, d: Math.hypot(p[0] - cx, p[1] - cz) }))
-      .sort((a, b) => b.d - a.d);
-    const picks: Point[] = [corners[rand() < 0.7 ? 0 : 1].p];
-    if (area > 500) {
-      const first = picks[0];
-      picks.push(
-        corners.reduce((best, c) =>
-          Math.hypot(c.p[0] - first[0], c.p[1] - first[1]) >
-          Math.hypot(best.p[0] - first[0], best.p[1] - first[1])
-            ? c
-            : best,
-        ).p,
-      );
+    // Oriented box: u along the longest edge, v across. (pu, pv) are footprint-local coordinates about (cx, cz).
+    const bx = (x0 + x1) / 2,
+      bz = (z0 + z1) / 2,
+      vx = -uz,
+      vz = ux,
+      loc = (p: Point): Point => [(p[0] - bx) * ux + (p[1] - bz) * uz, (p[0] - bx) * vx + (p[1] - bz) * vz];
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const p of ring) {
+      const [pu, pv] = loc(p);
+      u0 = Math.min(u0, pu); u1 = Math.max(u1, pu);
+      v0 = Math.min(v0, pv); v1 = Math.max(v1, pv);
     }
+    let hu = (u1 - u0) / 2,
+      hv = (v1 - v0) / 2;
+    const cx = bx + ux * (u0 + u1) / 2 + vx * (v0 + v1) / 2,
+      cz = bz + uz * (u0 + u1) / 2 + vz * (v0 + v1) / 2;
+    if (hv > hu) [hu, hv] = [hv, hu]; // only the sizes are swapped; the axes below follow the longer extent
+    const longU = (u1 - u0) >= (v1 - v0),
+      au: Point = longU ? [ux, uz] : [vx, vz], // long axis
+      av: Point = longU ? [vx, vz] : [-ux, -uz], // short axis
+      yaw = -Math.atan2(au[1], au[0]),
+      at = (a: number, b: number): Point => [cx + au[0] * a + av[0] * b, cz + au[1] * a + av[1] * b],
+      base = height(cx, cz),
+      roofY = base + item.height,
+      aspect = hu / Math.max(hv, 0.5),
+      idx = MOSQUES.indexOf(item.id.split("/")[0]),
+      rand = random(hash(item.id + ":" + (item.name ?? "") + ":mosque")),
+      pick = <V,>(a: V[]) => a[Math.floor(rand() * a.length) % a.length];
+    // Central dome on a short drum, sized from the footprint and kept inside its narrow side (estimated).
+    // idx (position in MOSQUES) picks dome material (idx % 3) and shaft style (idx % 2): six distinct pairs.
+    const r = Math.min(6.5, Math.max(2.2, Math.sqrt(area) * (0.17 + rand() * 0.07)), Math.max(2.2, hv * 0.85)),
+      drum = r * (0.3 + rand() * 0.4),
+      domeHex = DOMES[(idx < 0 ? 0 : idx) % 3],
+      wallHex = pick(WALLS),
+      domeH = r * (0.8 + rand() * 0.25),
+      octDrum = rand() < 0.4;
+    put(octDrum ? parts.oct : parts.cyl, cx, roofY - 0.6 + (drum + 0.6) / 2, cz, r * 1.02, drum + 0.6, r * 1.02, wallHex, yaw);
+    put(parts.dome, cx, roofY + drum, cz, r, domeH, r, domeHex);
+    put(parts.cone, cx, roofY + drum + domeH + 0.6, cz, 0.22, 1.5, 0.22, "#c9a85a");
+    // Larger footprints: two half-domes at the ends of the long axis, or four small corner domes on squarer ones.
+    if (area > 350) {
+      if (aspect > 1.25 && rand() < 0.75) {
+        const rh = Math.min(r * 0.6, hv * 0.8);
+        for (const s of [-1, 1]) {
+          const [x, z] = at(s * Math.max(r + rh * 0.5, hu - rh * 1.1), 0);
+          put(parts.dome, x, roofY - 0.1, z, rh, rh * 0.8, rh, domeHex);
+        }
+      } else if (rand() < 0.8) {
+        const rc = Math.max(1.1, r * 0.32);
+        for (const sa of [-1, 1])
+          for (const sb of [-1, 1]) {
+            const [x, z] = at(sa * Math.max(r, hu - rc * 1.6), sb * Math.max(r, hv - rc * 1.6));
+            put(parts.dome, x, roofY - 0.1, z, rc, rc * 0.85, rc, domeHex);
+          }
+      }
+    }
+    // Minarets at footprint corners or an end-side, one on small buildings, two on larger ones.
+    const corner = (sa: number, sb: number, sideBias: number) => {
+      let bestP = ring[0],
+        bestS = -Infinity;
+      for (const p of ring) {
+        const [pu, pv] = loc(p),
+          pa = longU ? pu : pv,
+          pb = longU ? pv : -pu,
+          s = (sa * pa) / hu + (sb * pb) / hv - sideBias * (sb === 0 ? Math.abs(pb) / hv : 0);
+        if (s > bestS) {
+          bestS = s;
+          bestP = p;
+        }
+      }
+      return bestP;
+    };
+    const sa = rand() < 0.5 ? -1 : 1,
+      sb = rand() < 0.5 ? -1 : 1,
+      layout = Math.floor(rand() * 3), // 0: one end-side midpoint, 1: diagonal corners, 2: both corners of one end
+      picks: Point[] = [];
+    if (area <= 450 && layout !== 0) picks.push(corner(sa, sb, 0));
+    else if (area <= 450) picks.push(corner(sa, 0, 0.8));
+    else if (layout === 0) picks.push(corner(sa, 0, 0.8), corner(-sa, 0, 0.8));
+    else if (layout === 1) picks.push(corner(sa, sb, 0), corner(-sa, -sb, 0));
+    else picks.push(corner(sa, -1, 0), corner(sa, 1, 0));
+    const faceted = (idx < 0 ? 0 : idx) % 2 === 1 ? rand() < 0.9 : rand() < 0.1,
+      shaftList = faceted ? parts.oct : parts.cyl,
+      girth = 0.9 + rand() * 0.35,
+      balc = 0.62 + rand() * 0.1,
+      hMin = 18 + rand() * 12,
+      capHex = pick(CAPS),
+      trim = pick(["#c8b896", "#bfb39a", "#d2c6a8"]),
+      baseHex = pick(["#d8cdb6", "#c9bfa9", "#e3d9c3"]); // stone base tint (owner photo: stone base)
     for (const p of picks) {
       // Pull the shaft 1 m inside the corner so it stands on the footprint.
       const d = Math.hypot(p[0] - cx, p[1] - cz) || 1,
         x = p[0] + ((cx - p[0]) / d) * 1,
         z = p[1] + ((cz - p[1]) / d) * 1,
         y0 = Math.min(height(x, z), base) - 0.5,
-        H = Math.max(item.height + 7, 20 + rand() * 7) + (base - y0); // estimated total height above its foot
-      const wall = "#f3ecdb",
-        cap = "#5a4034", // dark-brown conical cap (owner-supplied reference photographs)
-        trim = "#c8b896";
-      put(parts.cyl, x, y0 + 2.25, z, 1.95, 4.5, 1.95, wall); // square-ish base, drawn round
-      put(parts.cyl, x, y0 + H * 0.34, z, 1.15, H * 0.68, 1.15, wall); // shaft
-      put(parts.cyl, x, y0 + H * 0.68 - 0.2, z, 1.45, 0.4, 1.45, trim); // corbel band under the balcony
-      put(parts.cyl, x, y0 + H * 0.68 + 0.25, z, 2.15, 0.5, 2.15, trim); // balcony (serefe) slab, wider than shaft
-      put(parts.cyl, x, y0 + H * 0.68 + 0.95, z, 1.8, 0.9, 1.8, wall); // balcony parapet
-      put(parts.cyl, x, y0 + H * 0.68 + 1.5, z, 2.0, 0.2, 2.0, trim); // parapet rim
-      put(parts.cyl, x, y0 + H * 0.68 + 1.6 + (H * 0.9 - H * 0.68) / 2, z, 0.88, H * 0.9 - H * 0.68, 0.88, wall); // upper shaft
-      put(parts.cyl, x, y0 + H * 0.9 + 1.7, z, 1.05, 0.3, 1.05, trim); // cap collar
-      put(parts.cone, x, y0 + H * 0.9 + 3.5, z, 1.2, 3.8, 1.2, cap); // conical cap
+        H = Math.max(item.height + 7, hMin) + (base - y0); // estimated total height above its foot
+      const wall = "#f3ecdb"; // slender white shaft, dark-brown conical cap (owner-supplied reference photographs)
+      const g = girth;
+      put(parts.cyl, x, y0 + 2.25, z, 1.95 * g, 4.5, 1.95 * g, baseHex); // square-ish base, drawn round
+      put(shaftList, x, y0 + H * balc / 2, z, 1.15 * g, H * balc, 1.15 * g, wall, yaw); // shaft
+      put(parts.cyl, x, y0 + H * balc - 0.2, z, 1.45 * g, 0.4, 1.45 * g, trim); // corbel band under the balcony
+      put(parts.cyl, x, y0 + H * balc + 0.25, z, 2.15 * g, 0.5, 2.15 * g, trim); // balcony (serefe) slab, wider than shaft
+      put(parts.cyl, x, y0 + H * balc + 0.95, z, 1.8 * g, 0.9, 1.8 * g, wall); // balcony parapet
+      put(parts.cyl, x, y0 + H * balc + 1.5, z, 2.0 * g, 0.2, 2.0 * g, trim); // parapet rim
+      put(shaftList, x, y0 + H * balc + 1.6 + (H * 0.9 - H * balc) / 2, z, 0.88 * g, H * 0.9 - H * balc, 0.88 * g, wall, yaw); // upper shaft
+      put(parts.cyl, x, y0 + H * 0.9 + 1.7, z, 1.05 * g, 0.3, 1.05 * g, trim); // cap collar
+      put(parts.cone, x, y0 + H * 0.9 + 3.5, z, 1.2 * g, 3.8, 1.2 * g, capHex); // conical cap
       put(parts.cyl, x, y0 + H * 0.9 + 6, z, 0.12, 1.6, 0.12, "#c9a85a"); // finial
+    }
+    // Draws added after the original ones: entrance porch block and low courtyard wall (cheap boxes).
+    const porchSide = rand() < 0.5 ? -1 : 1,
+      wantPorch = area > 150 && rand() < 0.65,
+      wantWall = area > 250 && rand() < 0.4;
+    if (wantPorch) {
+      const w = Math.min(hv * 1.1, 8),
+        ph = Math.min(Math.max(item.height * 0.6, 2.8), 4),
+        [x, z] = at(0, porchSide * (hv + 0.6));
+      put(parts.box, x, base + ph / 2 - 0.1, z, w, ph, 1.8, "#e6dcc6", yaw); // porch walls
+      put(parts.box, x, base + ph + 0.1, z, w + 0.5, 0.3, 2.4, "#6e7378", yaw); // porch roof slab
+    }
+    if (wantWall) {
+      const e = 2.5,
+        gate = wantPorch ? porchSide : 0,
+        t = 0.3,
+        h = 1.0,
+        wl = "#d6ccb6";
+      for (const s of [-1, 1]) {
+        if (s !== gate || !gate) {
+          const [x, z] = at(0, s * (hv + e));
+          put(parts.box, x, base + h / 2, z, (hu + e) * 2, h, t, wl, yaw); // long sides
+        }
+        const [x, z] = at(s * (hu + e), 0);
+        put(parts.box, x, base + h / 2, z, t, h, (hv + e) * 2, wl, yaw); // short ends
+      }
     }
   }
   const mat = new T.MeshStandardMaterial({ roughness: 0.78 });
@@ -122,8 +231,10 @@ export function mosqueDetails(items: Building[], height: Height) {
     cyl: new T.CylinderGeometry(1, 1, 1, 12),
     cone: new T.ConeGeometry(1, 1, 12),
     dome: new T.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+    oct: new T.CylinderGeometry(1, 1, 1, 8),
+    box: new T.BoxGeometry(1, 1, 1),
   };
-  for (const key of ["cyl", "cone", "dome"] as const) {
+  for (const key of ["cyl", "cone", "dome", "oct", "box"] as const) {
     const list = parts[key];
     if (!list.length) continue;
     const m = new T.InstancedMesh(geos[key], mat, list.length);

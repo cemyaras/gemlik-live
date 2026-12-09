@@ -1,6 +1,6 @@
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { architecture } from "./buildings";
+import { architecture, ZONE_TEXT } from "./buildings";
 import { landscape, vegetation } from "./landscape";
 import { CLOCK_TOWER, clockTower, isMosque, LANDMARK_TEXT, mosqueDetails } from "./landmarks";
 import { boats, streets, traffic } from "./mobility";
@@ -72,7 +72,7 @@ export async function createCity(
   scene.add(ambient, sun, sun.target);
   sun.castShadow = true;
   const land = landscape(v, t),
-    build = architecture(v.buildings, land.height),
+    build = architecture(v.buildings, land.height, { roads: v.roads, water: v.water, bounds: v.bounds }),
     trees = vegetation(v, land.height);
   // Landmark detail rides on the Buildings layer; added after the existing building draws.
   build.group.add(mosqueDetails(v.buildings, land.height), clockTower(land.height));
@@ -363,6 +363,7 @@ export async function createCity(
         item.source + " · " + item.id,
         item.height.toFixed(1) + " m · " + provenance + " height",
         "Procedural roof and facade",
+        ...(build.zones.has(item.id) ? [ZONE_TEXT[build.zones.get(item.id)!]] : []),
         ...(mosque ? [LANDMARK_TEXT.mosqueDetail] : []),
       ],
     });

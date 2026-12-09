@@ -1,12 +1,16 @@
 import * as T from "three";
 import { bounds, DETAIL_GLSL, hash, random, Triangles, triangulate } from "./geography";
-import type { Building, Height, Point } from "./geography";
+import type { Area, Building, Height, Point, Road } from "./geography";
 
 // Facade atlas: STYLES columns x 2 rows of 128 px tiles (one 3.5 m bay x one 3.1 m floor each). The canvas top row is
 // the upper-floor tile, the bottom row the ground-floor (shopfront / entrance) tile; WebGL v=0 is the canvas bottom.
 // Every tile has two openings split at u = .44 (the night-window cell rule in the shader below) and plain wall at its
 // edges, so tiles of different styles meet without visible seams. All procedural, nothing mapped.
-const STYLES = 6;
+// Styles 0-5 are the original set; 6 continuous balcony rows with railings, 7 ribbon windows, 8 small punched windows,
+// 9 shuttered windows with flower boxes, 10 blank party (side) wall, 11 commercial (wide windows, shopfront + sign band).
+const STYLES = 12;
+const BLANK = 10;
+const SHOP = 11;
 function facadeAtlas(night = false) {
   const canvas = document.createElement("canvas");
   canvas.width = 128 * STYLES;
@@ -38,13 +42,23 @@ function facadeAtlas(night = false) {
           else if (s === 2) (pane(8, 36, 46, 52), pane(60, 36, 60, 52));
           else if (s === 3) (pane(27, 28, 20, 54), pane(75, 28, 20, 54));
           else if (s === 4) (pane(22, 28, 30, 56), pane(62, 42, 56, 44));
-          else (pane(24, 18, 22, 70), pane(66, 18, 22, 70));
-        } else if (s === 0 || s === 3) {
+          else if (s === 5) (pane(24, 18, 22, 70), pane(66, 18, 22, 70));
+          else if (s === 6) (pane(20, 28, 30, 58), pane(66, 28, 50, 58));
+          else if (s === 7) (pane(3, 37, 50, 42), pane(62, 37, 63, 42));
+          else if (s === 8) (pane(26, 46, 18, 26), pane(72, 46, 18, 26));
+          else if (s === 9) (pane(27, 30, 20, 50), pane(75, 30, 20, 50));
+          else if (s === SHOP) (pane(10, 30, 42, 56), pane(64, 30, 52, 56));
+        } else if (s === 0 || s === 3 || s === 6) {
           pane(10, 48, 44, 48);
           pane(60, 48, 58, 48);
-        } else if (s === 2 || s === 4) {
+        } else if (s === 2 || s === 4 || s === 7) {
           pane(10, 42, 44, 54);
           pane(60, 42, 58, 54);
+        } else if (s === SHOP) {
+          pane(8, 42, 48, 56);
+          pane(62, 42, 56, 56);
+        } else if (s === BLANK) {
+          // blank party wall: nothing lit
         } else {
           pane(70, 46, 24, 34);
         }
@@ -92,17 +106,63 @@ function facadeAtlas(night = false) {
           box("#d9d4c3", 62, 62, 56, 2);
           box("#c9c3b1", 56, 96, 68, 8);
           box("#a39d8c", 56, 104, 68, 3);
-        } else {
+        } else if (s === 5) {
           // plain stucco, cornice, tall narrow windows
           box("#f0e9d6", 0, 0, 128, 128);
           for (let y = 12; y < 128; y += 10) box("#e6dfcb", 0, y, 128, 2);
           box("#d6cdb6", 0, 0, 128, 7);
           pane(24, 18, 22, 70, "#657f81");
           pane(66, 18, 22, 70, "#657f81");
+        } else if (s === 6) {
+          // balcony row: sliding door + window behind a continuous slab and railing (reads as a horizontal line)
+          pane(20, 28, 30, 58);
+          pane(66, 28, 50, 58, "#7a9395");
+          box("#f2eee2", 0, 82, 128, 3);
+          for (let x = 3; x < 128; x += 7) box("#9f9a8b", x, 85, 2, 11);
+          box("#d6d0be", 0, 96, 128, 9);
+          box("#b6b09f", 0, 105, 128, 3);
+        } else if (s === 7) {
+          // ribbon windows: continuous glass band between spandrels
+          box("#ece6d6", 0, 0, 128, 128);
+          box("#cfc9b8", 0, 0, 128, 6);
+          box("#5e7b86", 0, 34, 128, 48);
+          box("#7a98a4", 3, 37, 50, 42);
+          box("#7a98a4", 62, 37, 63, 42);
+          box("#d8d4c6", 56, 34, 3, 48);
+          box("#b8b4a4", 0, 84, 128, 5);
+        } else if (s === 8) {
+          // small punched windows in plain render
+          box("#efe6d2", 0, 0, 128, 128);
+          box("#e1d8c1", 0, 0, 128, 4);
+          pane(26, 46, 18, 26, "#5f787a");
+          pane(72, 46, 18, 26, "#5f787a");
+        } else if (s === 9) {
+          // blue shutters and flower boxes
+          pane(27, 30, 20, 50, "#6a8688");
+          pane(75, 30, 20, 50, "#6a8688");
+          for (const x of [17, 47, 65, 95]) box("#4c6f93", x, 27, 9, 56);
+          for (const x of [27, 75]) {
+            box("#7a4b34", x, 84, 20, 6);
+            for (let i = 0; i < 20; i += 5) box("#5d8a4a", x + i, 80, 4, 5);
+          }
+        } else if (s === BLANK) {
+          // party wall: plain render with a faint slab line
+          box("#e8dfca", 0, 0, 128, 128);
+          box("#ddd4be", 0, 122, 128, 4);
+        } else {
+          // commercial upper floor: wide windows under a lintel band
+          box("#ece4d0", 0, 0, 128, 128);
+          box("#cdc6b2", 0, 14, 128, 5);
+          pane(10, 30, 42, 56, "#5f7f8c");
+          pane(64, 30, 52, 56, "#5f7f8c");
         }
         continue;
       }
       // ground-floor tiles
+      if (s === BLANK) {
+        box("#e8dfca", 0, 0, 128, 128);
+        continue;
+      }
       const awning = (a: string, b: string) => {
         for (let x = 0; x < 128; x += 16) {
           box(a, x, 14, 8, 24);
@@ -112,24 +172,34 @@ function facadeAtlas(night = false) {
         box("#8d8878", 0, 11, 128, 3);
       };
       box("#e9e2d0", 0, 100, 128, 28);
-      if (s === 0 || s === 3) {
+      if (s === 0 || s === 3 || s === 6) {
         pane(10, 48, 44, 48);
         pane(60, 48, 58, 48);
         if (s === 0) awning("#c4513f", "#f1ede2");
-        else awning("#3f7f6a", "#f1ede2");
+        else if (s === 3) awning("#3f7f6a", "#f1ede2");
+        else awning("#2f6f8f", "#f1ede2");
         box("#bdb6a4", 0, 104, 128, 24);
-      } else if (s === 2 || s === 4) {
-        box(s === 2 ? "#4b5560" : "#f4f0e6", 0, 10, 128, 22);
-        box(s === 2 ? "#e8d9a8" : "#b4473a", 12, 16, 40, 8);
-        box(s === 2 ? "#e8d9a8" : "#3a6d8c", 70, 16, 28, 8);
+      } else if (s === SHOP) {
+        // shopfront: sign band with lettering blocks, large glass, stall board
+        box("#9b3b32", 0, 8, 128, 26);
+        box("#f1ead6", 10, 15, 44, 9);
+        box("#f1ead6", 70, 15, 30, 9);
+        box("#6f2a24", 0, 34, 128, 3);
+        pane(8, 42, 48, 56, "#5f7f8c");
+        pane(62, 42, 56, 56, "#5f7f8c");
+        box("#bdb6a4", 0, 104, 128, 24);
+      } else if (s === 2 || s === 4 || s === 7) {
+        box(s === 2 ? "#4b5560" : s === 7 ? "#c9ccd0" : "#f4f0e6", 0, 10, 128, 22);
+        box(s === 2 ? "#e8d9a8" : s === 7 ? "#2f5d7a" : "#b4473a", 12, 16, 40, 8);
+        box(s === 2 ? "#e8d9a8" : s === 7 ? "#2f5d7a" : "#3a6d8c", 70, 16, 28, 8);
         pane(10, 42, 44, 54, "#5f7f8c");
         pane(60, 42, 58, 54, "#5f7f8c");
         box("#bdb6a4", 0, 104, 128, 24);
-      } else if (s === 1) {
+      } else if (s === 1 || s === 8 || s === 9) {
         box("#cfc4ac", 0, 0, 128, 6);
-        box("#6b4a35", 22, 30, 28, 70);
-        box("#4f3626", 26, 36, 20, 28);
-        box("#8b6a4c", 24, 33, 4, 64);
+        box(s === 9 ? "#4c6f93" : "#6b4a35", 22, 30, 28, 70);
+        box(s === 9 ? "#3a587a" : "#4f3626", 26, 36, 20, 28);
+        box(s === 9 ? "#6389ad" : "#8b6a4c", 24, 33, 4, 64);
         pane(70, 46, 24, 34, "#5f787a");
         box("#bdb6a4", 0, 104, 128, 24);
       } else {
@@ -147,7 +217,153 @@ function facadeAtlas(night = false) {
   return tex;
 }
 
-export function architecture(items: Building[], height: Height) {
+// Estimated district typology (derived from distance to coast, elevation/slope, distance to main/commercial roads,
+// footprint area, floors and neighbours; not a survey). Localisable strings for the inspection card (rule 16).
+export type Zone = "waterfront" | "commercial" | "hillside" | "inner";
+export const ZONE_TEXT: Record<Zone, string> = {
+  waterfront: "Estimated area type: waterfront apartment strip",
+  commercial: "Estimated area type: commercial / market street",
+  hillside: "Estimated area type: hillside housing",
+  inner: "Estimated area type: inner residential",
+};
+const COMMERCIAL_ROADS = new Set(["primary", "secondary", "trunk", "tertiary", "pedestrian", "living_street"]);
+const CELL = 50;
+
+// Coarse spatial grid over line segments: `dist` is exact only within `reach` metres (returns Infinity beyond).
+function segmentGrid(segs: [Point, Point][]) {
+  const cells = new Map<string, [Point, Point][]>();
+  for (const s of segs) {
+    const [x0, z0, x1, z1] = bounds(s);
+    for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++)
+      for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) {
+        const k = i + "," + j;
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k)!.push(s);
+      }
+  }
+  return (x: number, z: number, reach: number) => {
+    const n = Math.ceil(reach / CELL),
+      ci = Math.floor(x / CELL),
+      cj = Math.floor(z / CELL);
+    let best = Infinity;
+    for (let i = ci - n; i <= ci + n; i++)
+      for (let j = cj - n; j <= cj + n; j++)
+        for (const [a, b] of cells.get(i + "," + j) ?? []) {
+          const dx = b[0] - a[0],
+            dz = b[1] - a[1],
+            l2 = dx * dx + dz * dz,
+            t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2)) : 0;
+          best = Math.min(best, Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz));
+        }
+    return best;
+  };
+}
+
+// Coast = water ring edges that are not the clipped data bounds (same rule as the promenade in mobility.ts).
+function coastSegments(water: Area[], box: [number, number, number, number]) {
+  const [x0, z0, x1, z1] = box,
+    near = (v: number, e: number) => Math.abs(v - e) < 25,
+    segs: [Point, Point][] = [];
+  for (const w of water)
+    for (const ring of w.rings)
+      for (let i = 1; i < ring.length; i++) {
+        const a = ring[i - 1],
+          b = ring[i];
+        if (
+          (near(a[0], x0) && near(b[0], x0)) ||
+          (near(a[0], x1) && near(b[0], x1)) ||
+          (near(a[1], z0) && near(b[1], z0)) ||
+          (near(a[1], z1) && near(b[1], z1))
+        )
+          continue;
+        segs.push([a, b]);
+      }
+  return segs;
+}
+
+export type Context = { roads: Road[]; water: Area[]; bounds: [number, number, number, number] };
+
+export function architecture(items: Building[], height: Height, context?: Context) {
+  const coast = segmentGrid(context ? coastSegments(context.water, context.bounds) : []),
+    shopRoads = segmentGrid(
+      (context?.roads ?? [])
+        .filter((r) => COMMERCIAL_ROADS.has(r.kind))
+        .flatMap((r) => r.path.slice(1).map((p, i): [Point, Point] => [r.path[i], p])),
+    );
+  // Neighbour index: footprint boxes in a coarse grid (outer ring only), used for typology and party-wall detection.
+  type Info = { item: Building; box: readonly [number, number, number, number]; area: number };
+  const infos = new Map<string, Info>(),
+    buckets = new Map<string, Info[]>();
+  for (const item of items) {
+    const ring = item.rings[0];
+    if (!ring || ring.length < 3) continue;
+    let a2 = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i],
+        q = ring[(i + 1) % ring.length];
+      a2 += p[0] * q[1] - q[0] * p[1];
+    }
+    const info = { item, box: bounds(ring), area: Math.abs(a2) / 2 };
+    infos.set(item.id, info);
+    for (let i = Math.floor((info.box[0] - 1) / CELL); i <= Math.floor((info.box[2] + 1) / CELL); i++)
+      for (let j = Math.floor((info.box[1] - 1) / CELL); j <= Math.floor((info.box[3] + 1) / CELL); j++) {
+        const k = i + "," + j;
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k)!.push(info);
+      }
+  }
+  const nearby = (x0: number, z0: number, x1: number, z1: number, gap: number, self: string) => {
+    const out = new Set<Info>();
+    for (let i = Math.floor((x0 - gap) / CELL); i <= Math.floor((x1 + gap) / CELL); i++)
+      for (let j = Math.floor((z0 - gap) / CELL); j <= Math.floor((z1 + gap) / CELL); j++)
+        for (const o of buckets.get(i + "," + j) ?? [])
+          if (
+            o.item.id !== self &&
+            o.box[0] <= x1 + gap &&
+            o.box[2] >= x0 - gap &&
+            o.box[1] <= z1 + gap &&
+            o.box[3] >= z0 - gap
+          )
+            out.add(o);
+    return out;
+  };
+  // Height (m) of an attached neighbour whose outer edge runs along a->b (about 0.6 m, parallel), or 0 if none.
+  const sharedWith = (a: Point, b: Point, self: string) => {
+    const dx = b[0] - a[0],
+      dz = b[1] - a[1],
+      len = Math.hypot(dx, dz);
+    if (len < 2) return 0;
+    const ux = dx / len,
+      uz = dz / len,
+      near = nearby(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), 0.7, self);
+    let best = 0;
+    for (const o of near) {
+      let hits = 0;
+      for (const t of [0.2, 0.5, 0.8]) {
+        const px = a[0] + dx * t,
+          pz = a[1] + dz * t;
+        const ring = o.item.rings[0];
+        for (let i = 0; i < ring.length; i++) {
+          const c = ring[i],
+            d = ring[(i + 1) % ring.length],
+            ex = d[0] - c[0],
+            ez = d[1] - c[1],
+            el = Math.hypot(ex, ez);
+          if (el < 0.5 || Math.abs(ex * uz - ez * ux) / el > 0.25) continue;
+          const s = Math.max(0, Math.min(1, ((px - c[0]) * ex + (pz - c[1]) * ez) / (el * el)));
+          if (Math.hypot(px - c[0] - s * ex, pz - c[1] - s * ez) < 0.7) {
+            hits++;
+            break;
+          }
+        }
+      }
+      if (hits >= 2) best = Math.max(best, o.item.height);
+    }
+    return best;
+  };
+  const zones = new Map<string, Zone>();
+  // Counters for scripts/facade-stats.mjs (cheap; no per-frame cost).
+  const stats = { styles: new Array(STYLES).fill(0) as number[], edges: { blank: 0, shop: 0, sea: 0, own: 0 } };
   const group = new T.Group(),
     roofDetails = new T.Group();
   const walls = new T.MeshStandardMaterial({
@@ -168,7 +384,7 @@ export function architecture(items: Building[], height: Height) {
   walls.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace(
       "void main() {",
-      "attribute float lit;\nvarying float vLit;\nflat varying float vStyle;\nflat varying float vFloors;\nvoid main() {\n\tfloat gPack = floor(lit);\n\tvFloors = floor(gPack / 8.);\n\tvStyle = gPack - vFloors * 8.;\n\tvLit = lit - gPack;",
+      "attribute float lit;\nvarying float vLit;\nflat varying float vStyle;\nflat varying float vFloors;\nvoid main() {\n\tfloat gPack = floor(lit);\n\tvFloors = floor(gPack / 16.);\n\tvStyle = gPack - vFloors * 16.;\n\tvLit = lit - gPack;",
     );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -179,8 +395,11 @@ export function architecture(items: Building[], height: Height) {
         "#include <map_fragment>",
         `vec2 gFract = fract(vMapUv);
 	vec2 gCell = vec2(floor(vMapUv.x) * 2. + step(.44, gFract.x), floor(vMapUv.y));
-	vec2 gAtlas = vec2((vStyle + gFract.x) / ${STYLES}., (floor(vMapUv.y) < 1. ? 0. : .5) + gFract.y * .5);
-	vec2 gDx = dFdx(vMapUv) * vec2(1. / ${STYLES}., .5), gDy = dFdy(vMapUv) * vec2(1. / ${STYLES}., .5);
+	// Per-building window size variation: the tile is sampled about its centre with a seeded scale (clamped inside the tile).
+	vec2 gK = vec2(.9 + .3 * fract(sin(vLit * 91.7) * 43758.5453), .88 + .24 * fract(sin(vLit * 57.3 + 3.1) * 24634.6345));
+	vec2 gF = clamp((gFract - .5) * gK + .5, .006, .994);
+	vec2 gAtlas = vec2((vStyle + gF.x) / ${STYLES}., (floor(vMapUv.y) < 1. ? 0. : .5) + gF.y * .5);
+	vec2 gDx = dFdx(vMapUv) * gK * vec2(1. / ${STYLES}., .5), gDy = dFdy(vMapUv) * gK * vec2(1. / ${STYLES}., .5);
 	float gHash = fract(sin(dot(floor(vMapUv) + vLit * 53., vec2(12.9898, 78.233))) * 43758.5453);
 	diffuseColor *= textureGrad(map, gAtlas, gDx, gDy) * (.94 + .12 * gHash);
 	{
@@ -290,6 +509,7 @@ export function architecture(items: Building[], height: Height) {
     "#c27148",
     "#8e4a32",
   ];
+  const mutedRoofs = ["#9b6a55", "#a8846b", "#8f8a7d", "#b08a62", "#7d6a5e"];
   const wallColors = [
     "#f1e4ca",
     "#fff2da",
@@ -312,6 +532,12 @@ export function architecture(items: Building[], height: Height) {
     "#c9dfd8",
   ];
   const flatColors = ["#8b8e8a", "#9a9a94", "#7e817f", "#a39e94", "#6f7476"];
+  // District palettes (estimated from the owner photo notes: pale waterfront strip, dark brown/grey tall blocks,
+  // pastel hillside houses). Picked from the separate ":zone" stream.
+  const waterfrontColors = ["#fbf6ea", "#f3ead7", "#ede4d2", "#e6e1d6", "#f7efe0", "#efe3cc"];
+  const darkColors = ["#6f5a4b", "#7a746e", "#8c5a4e", "#5f5f62"];
+  const marketColors = ["#f1e4ca", "#e9d8b6", "#ecc9a2", "#dbe6d6", "#f4d9d0", "#d9d2c6"];
+  const hillColors = [...pastelColors, "#e3d08a", "#d89a88", "#b9a98f"];
   const chimneyColors = ["#a8654a", "#b9b2a4", "#9a8f80"];
   const tankColors = ["#d9dddc", "#7f93a6", "#c9ccc4", "#e8e6dc"];
   const detailCylinders: { matrix: T.Matrix4; color: T.Color }[] = [];
@@ -394,6 +620,27 @@ export function architecture(items: Building[], height: Height) {
     }
     const outward = area > 0 ? 1 : -1;
     area = Math.abs(area) / 2;
+    // District typology (estimated, deterministic): see ZONE_TEXT. Own seeded stream, drawn after the original ones.
+    const zr = random(hash(item.id + ":zone")),
+      q1 = zr(),
+      q2 = zr(),
+      q3 = zr(),
+      q4 = zr();
+    const coastDist = coast(cx, cz, 100),
+      roadDist = shopRoads(cx, cz, 50),
+      slope = Math.hypot(height(cx + 10, cz) - height(cx - 10, cz), height(cx, cz + 10) - height(cx, cz - 10)) / 20,
+      neighbours = nearby(x0, z0, x1, z1, 3, item.id).size;
+    const zone: Zone =
+      coastDist < 60 && floors >= 3
+        ? "waterfront"
+        : roadDist < 22 && neighbours >= 2 && slope < 0.2
+          ? "commercial"
+          : coastDist < 95 && floors >= 4
+            ? "waterfront"
+            : base > 20 || slope > 0.15
+              ? "hillside"
+              : "inner";
+    zones.set(item.id, zone);
     // Mapped roof:shape is honoured; otherwise pick from footprint compactness, size and height.
     const shape = item.roofShape;
     let kind: "flat" | "gable" | "hip" | "shed";
@@ -406,29 +653,64 @@ export function architecture(items: Building[], height: Height) {
             : shape === "skillion" || shape === "shed" || shape === "lean_to"
               ? "shed"
               : "gable";
+    else if (zone === "hillside" && floors <= 4 && half <= 23)
+      kind = area < 60 && h <= 7 && r1 < 0.3 ? "shed" : r3 < 0.3 ? "hip" : "gable";
     else if (flat0) kind = "flat";
+    else if (zone === "commercial" && neighbours >= 3 && r1 < 0.4) kind = "flat";
     else if (area < 60 && h <= 7 && r1 < 0.4) kind = "shed";
-    else if (floors >= 5 && r1 < 0.22) kind = "flat";
+    else if (floors >= 5 && r1 < (zone === "waterfront" || zone === "commercial" ? 0.55 : 0.22)) kind = "flat";
     else if (reach < half * 1.7 && r2 < 0.7) kind = "hip";
     else if (r3 < 0.18) kind = "hip";
     else kind = "gable";
     const flat = kind === "flat";
     if (flat) roof.set(flatColors[Math.floor(r4 * flatColors.length)]);
     else if (!slate) roof.offsetHSL(0, 0, (r5 - 0.5) * 0.08);
+    // Less terracotta-dominant skyline: some pitched roofs in muted tile/ochre/grey-brown tones (estimated, own stream).
+    if (!flat && !slate) {
+      const mr = random(hash(item.id + ":roofmix"));
+      if (mr() < (zone === "hillside" ? 0.2 : 0.32)) roof.set(mutedRoofs[Math.floor(mr() * mutedRoofs.length)]);
+    }
     // Facade style by floors and footprint (low old buildings vs tall apartment blocks); pastel walls more likely uphill.
     const pick = (opts: number[]) => opts[Math.floor(r6 * opts.length)];
     const style =
-      floors <= 2
-        ? pick([1, 1, 5, 3, 3, 0])
-        : floors <= 4
-          ? area > 400
-            ? pick([2, 2, 0, 4])
-            : pick([0, 3, 4, 5, 1, 0])
-          : pick([0, 4, 2, 0, 4, 3, 5]);
+      zone === "waterfront" && floors >= 3
+        ? pick([6, 6, 7, 0, 4, 6, 2, 5])
+        : zone === "commercial"
+          ? floors <= 2
+            ? pick([11, 1, 8, 3])
+            : pick([11, 0, 2, 4, 11, 5, 7])
+          : zone === "hillside"
+            ? floors <= 3
+              ? pick([9, 3, 1, 8, 9, 5, 8, 3])
+              : pick([0, 3, 9, 4, 8, 0])
+            : floors <= 2
+              ? pick([1, 1, 5, 3, 3, 0, 8, 9])
+              : floors <= 4
+                ? area > 400
+                  ? pick([2, 2, 0, 4, 7])
+                  : pick([0, 3, 4, 5, 1, 0, 8, 6])
+                : pick([0, 4, 2, 0, 4, 3, 5, 6, 7]);
+    stats.styles[style]++;
     const wr = random(hash(item.id + ":wall")),
       wallPick = wr(),
       wallIndex = Math.floor(wr() * pastelColors.length);
     if (wallPick < (base > 25 ? 0.5 : 0.22)) tint = new T.Color(pastelColors[wallIndex]);
+    // Zone palette (estimated): pale waterfront blocks with some dark brown/grey towers, mixed market street, pastel hillside.
+    const zoneColor = (list: string[]) => list[Math.floor(q2 * list.length)];
+    if (zone === "waterfront")
+      tint = new T.Color(
+        floors >= 6 && q1 < 0.14
+          ? zoneColor(darkColors)
+          : q1 < 0.8
+            ? zoneColor(waterfrontColors)
+            : zoneColor(["#e8d79a", "#e9c7b9", "#d9e4e8"]),
+      );
+    else if (zone === "commercial" && q1 < 0.5) tint = new T.Color(zoneColor(marketColors));
+    else if (zone === "hillside" && q1 < 0.62) tint = new T.Color(zoneColor(hillColors));
+    // Window rhythm: bay width 3.0-4.5 m per building (seeded).
+    const bayW = 3 + 1.5 * q3;
+    const seaStyle = [6, 6, 7, 4, 0][Math.floor(q4 * 5)],
+      shopStyle = [SHOP, SHOP, 2, 0, 4, 3][Math.floor(q4 * 6)];
     const rise = flat
       ? 0
       : kind === "shed"
@@ -511,12 +793,51 @@ export function architecture(items: Building[], height: Height) {
           vb: [number, number, number] = [b[0], yb, b[1]];
         const ea: [number, number, number] = [a[0], eave, a[1]],
           eb: [number, number, number] = [b[0], eave, b[1]];
-        const cols = Math.max(1, Math.round(len / 3.5)),
+        // Per-edge facade style: blank party wall where a taller-or-similar neighbour shares the edge, shopfront edges
+        // on commercial streets, seaward balcony rows on the waterfront, else the building's own style.
+        let edgeStyle = style;
+        const outer = ring === rings[0];
+        if (outer && len > 2) {
+          const mx = (a[0] + b[0]) / 2,
+            mz = (a[1] + b[1]) / 2,
+            nx = (outward * (b[1] - a[1])) / len,
+            nz = (outward * (a[0] - b[0])) / len;
+          if (sharedWith(a, b, item.id) >= h - 3) (edgeStyle = BLANK), stats.edges.blank++;
+          else if (zone === "commercial" && len > 3 && shopRoads(mx, mz, 16) < 14) (edgeStyle = shopStyle), stats.edges.shop++;
+          else if (
+            zone === "waterfront" &&
+            floors >= 3 &&
+            len > 3 &&
+            coast(mx + nx * 3, mz + nz * 3, 100) < coast(mx - nx * 3, mz - nz * 3, 100) - 1
+          )
+            (edgeStyle = seaStyle), stats.edges.sea++;
+          else stats.edges.own++;
+          // Occasional wall-mounted AC units (instanced boxes, estimated positions); none on blank walls.
+          if (edgeStyle !== BLANK && len > 5 && floors >= 2) {
+            const fr = random(hash(item.id + ":facade:" + i));
+            if (fr() < 0.4) {
+              const n = 1 + Math.floor(fr() * 2);
+              for (let k = 0; k < n; k++) {
+                const t = 0.15 + 0.7 * fr(),
+                  fl = 1 + Math.floor(fr() * (floors - 1));
+                temp.position.set(a[0] + (b[0] - a[0]) * t + nx * 0.2, base + fl * 3.1 + 0.9, a[1] + (b[1] - a[1]) * t + nz * 0.2);
+                temp.scale.set(0.7, 0.5, 0.4);
+                temp.rotation.set(0, -Math.atan2(b[1] - a[1], b[0] - a[0]), 0);
+                temp.updateMatrix();
+                furnishings.push({
+                  matrix: temp.matrix.clone(),
+                  color: new T.Color(fr() < 0.7 ? "#e3e6e3" : "#c9cdca"),
+                });
+              }
+            }
+          }
+        }
+        const cols = Math.max(1, Math.round(len / bayW)),
           u0: Point = [0, (ya - base) / 3.1],
           u1: Point = [cols, (yb - base) / 3.1];
-        // `lit` packs floors * 8 + style (integer part, floors for the under-eave shading) and the night occupancy.
-        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]], floors * 8 + style + lit);
-        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1], floors * 8 + style + lit);
+        // `lit` packs floors * 16 + style (integer part, floors for the under-eave shading) and the night occupancy.
+        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]], floors * 16 + edgeStyle + lit);
+        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1], floors * 16 + edgeStyle + lit);
         chunk.wallOwner.push(item, item);
         if (flat) {
           // Parapet lip around the terrace roof (zero-thickness, double-sided).
@@ -695,5 +1016,5 @@ export function architecture(items: Building[], height: Height) {
     roofDetails.add(m);
   }
   group.add(roofDetails);
-  return { group, roofDetails, walls };
+  return { group, roofDetails, walls, zones, stats };
 }
