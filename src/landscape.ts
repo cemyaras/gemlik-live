@@ -6,9 +6,10 @@ import {
   surface,
   triangulate,
   random,
+  hash,
   bounds,
 } from "./geography";
-import type { Point, Height, Terrain, Vectors } from "./geography";
+import type { Building, Point, Height, Terrain, Vectors } from "./geography";
 
 const vertexMat = () =>
   new T.MeshStandardMaterial({
@@ -202,7 +203,7 @@ export function landscape(v: Vectors, t: Terrain) {
     return g.getImageData(0, 0, 512, 512);
   };
   const wide = blurred(22),
-    narrow = blurred(2.5);
+    narrow = blurred(5);
   for (let i = 0; i < wide.data.length; i += 4) {
     wide.data[i + 1] = narrow.data[i];
     wide.data[i + 2] = 0;
@@ -258,9 +259,9 @@ export function landscape(v: Vectors, t: Terrain) {
       vec3 c=mix(deep,shallows,clamp(depth+.12*swell-.04,0.,1.));
       c=mix(c,uSky,clamp((uSkyMix+.05*swell)*daylight+.05*(1.-daylight)+fres*.55*daylight,0.,1.));
       // Foam: narrow band at the shoreline, breaking in slow pulses.
-      float line=smoothstep(.2,.46,bk.g)*(1.-smoothstep(.5,.62,bk.g));
-      float foam=line*(.55+.45*sin(bk.g*40.-t*2.2+noise(p*.35)*6.))*smoothstep(.25,.7,noise(p*.5+t*.1)+.3);
-      c=mix(c,vec3(.93,.96,.95),clamp(foam,0.,1.)*.75);
+      float line=smoothstep(.1,.38,bk.g)*(1.-smoothstep(.5,.64,bk.g));
+      float foam=line*(.72+.28*sin(bk.g*30.-t*2.2+noise(p*.35)*6.))*smoothstep(.1,.5,noise(p*.5+t*.1)+.3);
+      c=mix(c,vec3(.97,.99,.98),clamp(foam*1.25,0.,1.)*.92);
       c+=glint*uGlint*.17*clamp(1.-fwidth(fleck)*.4,0.,1.);
       c=mix(c*vec3(.12,.2,.31),c,daylight);
       gl_FragColor=vec4(c,1.);
@@ -275,7 +276,9 @@ export function landscape(v: Vectors, t: Terrain) {
 export function vegetation(v: Vectors, height: Height) {
   const group = new T.Group(),
     rng = random(140312),
-    seeds = v.trees.map((t) => t.point);
+    seeds = v.trees.map((t) => t.point),
+    mapped = seeds.length,
+    parkSeeds = new Set<number>();
   for (const a of v.areas) {
     if (!["park", "wood", "grass"].includes(a.kind ?? "")) continue;
     const [x0, z0, x1, z1] = bounds(a.rings[0]);
@@ -283,56 +286,173 @@ export function vegetation(v: Vectors, height: Height) {
     for (let x = x0; x < x1; x += step)
       for (let z = z0; z < z1; z += step) {
         const p: Point = [x + rng() * step, z + rng() * step];
-        if (contains(p, a.rings)) seeds.push(p);
+        if (contains(p, a.rings)) {
+          if (a.kind === "park") parkSeeds.add(seeds.length);
+          seeds.push(p);
+        }
       }
   }
+  // Coarse 30 m grids of building footprints and road segments (init only): used to keep
+  // seeded trees off buildings/roads and to pick species by context.
+  const cell = 30,
+    key = (cx: number, cz: number) => cx * 100003 + cz,
+    bGrid = new Map<number, Building[]>(),
+    rGrid = new Map<number, [Point, Point, number][]>(),
+    put = <S>(g: Map<number, S[]>, b: readonly number[], item: S) => {
+      for (let cx = Math.floor(b[0] / cell); cx <= Math.floor(b[2] / cell); cx++)
+        for (let cz = Math.floor(b[1] / cell); cz <= Math.floor(b[3] / cell); cz++) {
+          const k = key(cx, cz);
+          g.get(k)?.push(item) ?? g.set(k, [item]);
+        }
+    };
+  for (const b of v.buildings) put(bGrid, bounds(b.rings[0]), b);
+  for (const r of v.roads)
+    for (let i = 1; i < r.path.length; i++) {
+      const a = r.path[i - 1],
+        b = r.path[i];
+      put(
+        rGrid,
+        [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])],
+        [a, b, r.width / 2] as [Point, Point, number],
+      );
+    }
+  const near = <S>(g: Map<number, S[]>, [x, z]: Point) => {
+    const cx = Math.floor(x / cell),
+      cz = Math.floor(z / cell),
+      out: S[] = [];
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) out.push(...(g.get(key(cx + i, cz + j)) ?? []));
+    return out;
+  };
+  const roadGap = (p: Point) => {
+    let best = Infinity;
+    for (const [a, b, hw] of near(rGrid, p)) {
+      const dx = b[0] - a[0],
+        dz = b[1] - a[1],
+        t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+      best = Math.min(best, Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dz) - hw);
+    }
+    return best;
+  };
+  const onBuilding = (p: Point) =>
+    near(bGrid, p).some((b) => {
+      const [x0, z0, x1, z1] = bounds(b.rings[0]);
+      return p[0] >= x0 && p[0] <= x1 && p[1] >= z0 && p[1] <= z1 && contains(p, b.rings);
+    });
+  // One shared trunk mesh plus one foliage InstancedMesh per silhouette (5 draw calls in total).
   const trunk = new T.InstancedMesh(
     new T.CylinderGeometry(0.18, 0.31, 1, 6),
     new T.MeshStandardMaterial({ color: "#716546" }),
     seeds.length,
   );
-  const foliage = new T.InstancedMesh(
-    new T.IcosahedronGeometry(1, 1),
-    new T.MeshStandardMaterial({ flatShading: true, roughness: 0.95 }),
-    seeds.length * 2,
+  const leaf = new T.MeshStandardMaterial({ flatShading: true, roughness: 0.95 });
+  // Narrow cypress/poplar profile: lathe, base at y=0, unit height and radius.
+  const spire = new T.LatheGeometry(
+    [[0.001, 0], [0.62, 0.06], [1, 0.3], [0.82, 0.64], [0.4, 0.88], [0.001, 1]].map(
+      ([x, y]) => new T.Vector2(x, y),
+    ),
+    7,
   );
-  const palette = [
-    "#638349",
-    "#849859",
-    "#739353",
-    "#99aa62",
-    "#577d50",
-    "#648758",
-  ];
-  const obj = new T.Object3D();
-  seeds.forEach(([x, z], i) => {
-    const y = height(x, z),
+  const blob = new T.IcosahedronGeometry(1, 1);
+  const meshes = {
+    broad: new T.InstancedMesh(blob, leaf, seeds.length * 2),
+    spire: new T.InstancedMesh(spire, leaf, seeds.length),
+    pine: new T.InstancedMesh(blob, leaf, seeds.length),
+    olive: new T.InstancedMesh(blob, leaf, seeds.length),
+  };
+  type Species = keyof typeof meshes;
+  const used = { broad: 0, spire: 0, pine: 0, olive: 0 };
+  const palettes: Record<Species | "poplar", string[]> = {
+    broad: ["#638349", "#849859", "#739353", "#99aa62", "#577d50", "#648758"],
+    spire: ["#3b5a3c", "#34513a", "#425f3d"],
+    poplar: ["#6c9145", "#7d9d4c", "#5f8541"],
+    pine: ["#4d6e43", "#587a48", "#46663f"],
+    olive: ["#899a74", "#7c8d6c", "#95a481", "#74866b"],
+  };
+  const obj = new T.Object3D(),
+    colour = new T.Color();
+  let kept = 0;
+  seeds.forEach((p, i) => {
+    const [x, z] = p,
+      y = height(x, z),
       h = 4 + rng() * 4.7,
-      r = 1.6 + rng() * 1.4;
-    obj.position.set(x, y + h * 0.28, z);
-    obj.scale.set(1, h * 0.56, 1);
-    obj.rotation.set(0, rng() * 6.28, 0);
-    obj.updateMatrix();
-    trunk.setMatrixAt(i, obj.matrix);
-    const color = palette[Math.floor(rng() * palette.length)];
-    for (let j = 0; j < 2; j++) {
-      obj.position.set(
-        x + (j - 0.5) * r * 0.59,
-        y + h * (0.63 + 0.13 * j),
-        z + (j - 0.5) * r * 0.31,
-      );
-      obj.scale.set(r * (1 - 0.2 * j), h * 0.35, r * (0.82 + 0.1 * j));
-      obj.rotation.y = rng() * 6.28;
+      r = 1.6 + rng() * 1.4,
+      spin = rng() * 6.28,
+      pick = rng(),
+      spin0 = rng() * 6.28,
+      spin1 = rng() * 6.28,
+      // Species/variation streams are separate from `rng` (rule 13); trees have no id, so
+      // seed from the rounded position, which is stable for a given extract.
+      hs = random(hash(`tree:${x.toFixed(1)},${z.toFixed(1)}`));
+    // Seeded (not mapped) trees stay off building footprints and road surfaces.
+    if (i >= mapped && (onBuilding(p) || roadGap(p) < 1.2)) return;
+    const slope =
+        Math.hypot(height(x + 8, z) - height(x - 8, z), height(x, z + 8) - height(x, z - 8)) / 16,
+      urban = near(bGrid, p).length >= 3 || roadGap(p) < 18,
+      u = hs(),
+      park = parkSeeds.has(i);
+    let sp: Species | "poplar" = "broad";
+    if (slope > 0.2 || y > 18) sp = u < 0.6 ? "olive" : u < 0.68 ? "spire" : "broad";
+    else if (y < 7 && (park || !urban)) sp = u < 0.4 ? "pine" : u < 0.48 ? "spire" : "broad";
+    else if (urban) sp = u < 0.16 ? "spire" : u < 0.3 ? "poplar" : u < 0.34 ? "pine" : "broad";
+    else sp = u < 0.05 ? "spire" : u < 0.12 ? "olive" : "broad";
+    const mesh = sp === "poplar" ? meshes.spire : meshes[sp],
+      key2: Species = sp === "poplar" ? "spire" : sp,
+      palette = palettes[sp],
+      tint = new T.Color(palette[Math.floor(hs() * palette.length)]).offsetHSL(
+        (hs() - 0.5) * 0.03,
+        (hs() - 0.5) * 0.08,
+        (hs() - 0.5) * 0.07,
+      ),
+      k = 0.82 + hs() * 0.4;
+    const place = (
+      px: number, py: number, pz: number, sx: number, sy: number, sz: number, ry: number, m: T.InstancedMesh, n: number,
+    ) => {
+      obj.position.set(px, py, pz);
+      obj.scale.set(sx, sy, sz);
+      obj.rotation.set(0, ry, 0);
       obj.updateMatrix();
-      foliage.setMatrixAt(i * 2 + j, obj.matrix);
-      foliage.setColorAt(
-        i * 2 + j,
-        new T.Color(color).offsetHSL(0, 0, j * 0.02),
-      );
+      m.setMatrixAt(n, obj.matrix);
+    };
+    const trunkAt = (th: number, tw: number) => {
+      place(x, y + th / 2, z, tw, th, tw, spin, trunk, kept);
+      kept++;
+    };
+    if (key2 === "broad") {
+      trunkAt(h * 0.56, 1);
+      for (let j = 0; j < 2; j++) {
+        place(
+          x + (j - 0.5) * r * 0.59, y + h * (0.63 + 0.13 * j), z + (j - 0.5) * r * 0.31,
+          r * (1 - 0.2 * j), h * 0.35, r * (0.82 + 0.1 * j), j ? spin1 : spin0, meshes.broad, used.broad,
+        );
+        meshes.broad.setColorAt(used.broad++, colour.copy(tint).offsetHSL(0, 0, j * 0.02));
+      }
+    } else if (key2 === "spire") {
+      const poplar = sp === "poplar",
+        sh = (poplar ? 9 : 7) + hs() * (poplar ? 5 : 4.5) * k;
+      place(x, y - 0.3, z, (poplar ? 1.3 : 1.6) * k, sh, (poplar ? 1.3 : 1.6) * k, spin, meshes.spire, used.spire);
+      meshes.spire.setColorAt(used.spire++, tint);
+    } else if (key2 === "pine") {
+      const th = 5.5 + hs() * 2.5;
+      trunkAt(th, 0.8);
+      place(x, y + th + 0.4, z, 3.6 * k, 1.5, 3.1 * k, spin, meshes.pine, used.pine);
+      meshes.pine.setColorAt(used.pine++, tint);
+    } else {
+      const th = 1.1 + hs() * 0.5;
+      trunkAt(th, 1.15);
+      place(x, y + th + 0.7, z, 2.3 * k, 1.35, 2.1 * k, spin, meshes.olive, used.olive);
+      meshes.olive.setColorAt(used.olive++, tint);
     }
   });
-  trunk.castShadow = foliage.castShadow = true;
-  foliage.receiveShadow = true;
-  group.add(trunk, foliage);
+  trunk.count = kept;
+  for (const [name, m] of Object.entries(meshes)) {
+    m.count = used[name as Species];
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  }
+  trunk.castShadow = true;
+  group.add(trunk, ...Object.values(meshes));
   return group;
 }
