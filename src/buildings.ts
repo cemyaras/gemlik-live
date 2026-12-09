@@ -306,7 +306,7 @@ export function architecture(items: Building[], height: Height) {
       reach = (Math.max(...lengths) - Math.min(...lengths)) / 2;
     const flat0 =
       item.roofShape === "flat" ||
-      (!item.roofShape && (rand() < 0.2 || half > 23));
+      (!item.roofShape && (rand() < 0.1 || half > 23));
     // Roof/facade variety: separate seeded streams, drawn after the original ones (rule 13).
     const rr = random(hash(item.id + ":roof")),
       r1 = rr(),
@@ -337,7 +337,7 @@ export function architecture(items: Building[], height: Height) {
               : "gable";
     else if (flat0) kind = "flat";
     else if (area < 60 && h <= 7 && r1 < 0.4) kind = "shed";
-    else if (floors >= 5 && r1 < 0.5) kind = "flat";
+    else if (floors >= 5 && r1 < 0.22) kind = "flat";
     else if (reach < half * 1.7 && r2 < 0.7) kind = "hip";
     else if (r3 < 0.18) kind = "hip";
     else kind = "gable";

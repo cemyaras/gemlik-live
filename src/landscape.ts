@@ -192,11 +192,25 @@ export function landscape(v: Vectors, t: Terrain) {
       sea.add(vert(p), vert(q), vert(r), base, [uv(p), uv(q), uv(r)]);
     }
   }
+  // Packed coast-distance proxy (init only): R = wide blur (depth gradient), G = narrow blur (foam line).
+  const blurred = (px: number) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 512;
+    const g = c.getContext("2d")!;
+    g.filter = `blur(${px}px)`;
+    g.drawImage(mask, 0, 0, 512, 512);
+    return g.getImageData(0, 0, 512, 512);
+  };
+  const wide = blurred(22),
+    narrow = blurred(2.5);
+  for (let i = 0; i < wide.data.length; i += 4) {
+    wide.data[i + 1] = narrow.data[i];
+    wide.data[i + 2] = 0;
+    wide.data[i + 3] = 255;
+  }
   const shore = document.createElement("canvas");
   shore.width = shore.height = 512;
-  const sctx = shore.getContext("2d")!;
-  sctx.filter = "blur(8px)";
-  sctx.drawImage(mask, 0, 0, 512, 512);
+  shore.getContext("2d")!.putImageData(wide, 0, 0);
   const shoreTex = new T.CanvasTexture(shore);
   const uniforms = {
     uTime: { value: 0 },
@@ -211,24 +225,42 @@ export function landscape(v: Vectors, t: Terrain) {
     side: T.DoubleSide,
     uniforms,
     vertexShader: `
-    varying vec2 p; varying vec2 st;
-    void main(){p=position.xz;st=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
+    varying vec2 p; varying vec2 st; varying vec3 vView;
+    void main(){
+      p=position.xz;st=uv;
+      // Orthographic camera: constant view direction; perspective: towards the eye.
+      vView=projectionMatrix[3][3]>.5?normalize(vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2])):normalize(cameraPosition-position);
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }
   `,
     fragmentShader: `
-    varying vec2 p; varying vec2 st; uniform float uTime; uniform float daylight; uniform float uSkyMix; uniform vec3 uSky; uniform vec3 uGlint; uniform sampler2D shore;
+    varying vec2 p; varying vec2 st; varying vec3 vView; uniform float uTime; uniform float daylight; uniform float uSkyMix; uniform vec3 uSky; uniform vec3 uGlint; uniform sampler2D shore;
     float hash21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
     float noise(vec2 p){
       vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
       return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+1.),f.x),f.y);
     }
     void main(){
-      float t=uTime*.65, bank=texture2D(shore,st).r;
+      float t=uTime*.65; vec2 bk=texture2D(shore,st).rg; float bank=bk.r;
       float swell=noise(p*.012+vec2(t*.012,0.));
       float fleck=sin(p.y*.89+p.x*.18+noise(p*.10)*3.1+t);
       float glint=smoothstep(.80,.998,fleck)*smoothstep(.50,.84,noise(vec2(p.x*.12,p.y*.26)+t*.02))*smoothstep(.22,.80,swell);
-      vec3 deep=vec3(.032,.165,.30),shallows=vec3(.13,.45,.46);
-      vec3 c=mix(deep,shallows,clamp(bank*1.8+.06+.19*swell,0.,1.));
-      c=mix(c,uSky,(uSkyMix+.05*swell)*daylight+.05*(1.-daylight));
+      // Analytic wave slope (sum of three travelling sines), no textures.
+      vec2 d=vec2(0.);
+      d+=vec2(.31,.95)*cos(dot(p,vec2(.31,.95))*.55+t*1.3)*.55;
+      d+=vec2(-.8,.6)*cos(dot(p,vec2(-.8,.6))*.93-t*1.7+swell*4.)*.35;
+      d+=vec2(.95,-.3)*cos(dot(p,vec2(.95,-.3))*1.7+t*2.1)*.18;
+      vec3 n=normalize(vec3(-d.x*.045,1.,-d.y*.045));
+      float fres=.04+.96*pow(1.-clamp(dot(n,normalize(vView)),0.,1.),3.);
+      // Depth: wide coast-distance field, turquoise shallows to deep blue.
+      float depth=smoothstep(.04,.62,bank);
+      vec3 deep=vec3(.03,.15,.29),shallows=vec3(.12,.50,.50);
+      vec3 c=mix(deep,shallows,clamp(depth+.12*swell-.04,0.,1.));
+      c=mix(c,uSky,clamp((uSkyMix+.05*swell)*daylight+.05*(1.-daylight)+fres*.55*daylight,0.,1.));
+      // Foam: narrow band at the shoreline, breaking in slow pulses.
+      float line=smoothstep(.2,.46,bk.g)*(1.-smoothstep(.5,.62,bk.g));
+      float foam=line*(.55+.45*sin(bk.g*40.-t*2.2+noise(p*.35)*6.))*smoothstep(.25,.7,noise(p*.5+t*.1)+.3);
+      c=mix(c,vec3(.93,.96,.95),clamp(foam,0.,1.)*.75);
       c+=glint*uGlint*.17*clamp(1.-fwidth(fleck)*.4,0.,1.);
       c=mix(c*vec3(.12,.2,.31),c,daylight);
       gl_FragColor=vec4(c,1.);
