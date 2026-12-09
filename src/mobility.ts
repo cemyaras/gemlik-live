@@ -1,6 +1,6 @@
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { Area, Road, Vectors, Point, Height } from "./geography";
+import type { Area, Building, Road, Vectors, Point, Height } from "./geography";
 import { Triangles, bounds, contains, hash, random } from "./geography";
 
 // Promenade street furniture templates (estimated look from owner-supplied reference photographs): each is one merged
@@ -88,6 +88,12 @@ const asphalt: Record<string, string> = {
 const walkway = new Set(["footway", "pedestrian", "cycleway", "corridor"]);
 const SIDEWALK_MIN = { main: 5, minor: 4.4 }; // metres; below this the width is at/near the clearance floor: no extra geometry
 const PROMENADE_REACH = 25; // m from the coastline for a footway/pedestrian way to count as waterfront promenade
+// Rendered promenade band (estimated from owner-supplied photographs: ~5-8 m wide; the mapped footway is ~2 m). Only the
+// drawn band widens, the mapped width and centreline in the data are unchanged. It is clamped per vertex so it stops
+// short of the sea and building footprints.
+const PROMENADE_TARGET = 5; // m total drawn width
+const PROMENADE_SEA_CLEAR = 0.9; // m kept between the seaward edge (ledge/wall) and the coastline
+const PROMENADE_BUILDING_CLEAR = 0.4; // m kept between the band and any building footprint
 // Coast = water ring edges that are not the clipped data bounds (the study-area box is not a shoreline).
 function coastline(water: Area[], bounds: [number, number, number, number]) {
   const [x0, z0, x1, z1] = bounds,
@@ -121,15 +127,56 @@ function coastline(water: Area[], bounds: [number, number, number, number]) {
     return best;
   };
 }
+// Distance from a point to the nearest building footprint (0 inside one), over the buildings near a bounding box.
+function footprintClearance(buildings: Building[]) {
+  const boxes = buildings.map((b) => {
+    const pts = b.rings.flat();
+    return {
+      rings: b.rings,
+      x0: Math.min(...pts.map((p) => p[0])),
+      x1: Math.max(...pts.map((p) => p[0])),
+      z0: Math.min(...pts.map((p) => p[1])),
+      z1: Math.max(...pts.map((p) => p[1])),
+    };
+  });
+  return (path: Point[], pad: number) => {
+    const x0 = Math.min(...path.map((p) => p[0])) - pad,
+      x1 = Math.max(...path.map((p) => p[0])) + pad,
+      z0 = Math.min(...path.map((p) => p[1])) - pad,
+      z1 = Math.max(...path.map((p) => p[1])) + pad,
+      near = boxes.filter((b) => b.x1 >= x0 && b.x0 <= x1 && b.z1 >= z0 && b.z0 <= z1);
+    return (x: number, z: number) => {
+      let best = Infinity;
+      for (const b of near) {
+        let inside = false;
+        for (const ring of b.rings)
+          for (let i = 1; i < ring.length; i++) {
+            const [ax, az] = ring[i - 1],
+              [bx, bz] = ring[i];
+            if (az > z !== bz > z && x < ax + ((z - az) / (bz - az)) * (bx - ax)) inside = !inside;
+            const dx = bx - ax,
+              dz = bz - az,
+              l2 = dx * dx + dz * dz,
+              t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+            best = Math.min(best, Math.hypot(x - ax - t * dx, z - az - t * dz));
+          }
+        if (inside) return 0;
+      }
+      return best;
+    };
+  };
+}
 export function streets(
   roads: Road[],
   height: Height,
   water: Area[] = [],
   bounds: [number, number, number, number] = [-1e9, -1e9, 1e9, 1e9],
+  buildings: Building[] = [],
 ) {
   const group = new T.Group(),
     surface = new Triangles(),
     coast = coastline(water, bounds),
+    clearance = footprintClearance(buildings),
     // Promenade props (estimated positions, seeded per road id): rock blocks and furniture instances.
     rocks: { m: T.Matrix4; c: T.Color }[] = [],
     props = {
@@ -190,6 +237,35 @@ export function streets(
         );
       });
     seaward = seaward >= 0 ? 1 : -1;
+    // Drawn half-widths per vertex (seaward / landward of the centreline). Non-promenade roads use the mapped half-width.
+    // Promenade: seaward grows to 2.5 m where the coast allows, landward fills the rest up to the 5 m target; both stop
+    // short of the sea and of building footprints (sampled every ~2.5 m along each segment, min per vertex).
+    const hs = path.map(() => w),
+      hl = path.map(() => w),
+      onPath = promenade ? clearance(path, PROMENADE_TARGET + 3) : () => Infinity;
+    if (promenade) {
+      const seaMax = path.map(() => Infinity),
+        landMax = path.map(() => Infinity);
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1],
+          b = path[i],
+          k = Math.max(1, Math.ceil(length(a, b) / 2.5));
+        for (let j = 0; j <= k; j++) {
+          const x = a[0] + ((b[0] - a[0]) * j) / k,
+            z = a[1] + ((b[1] - a[1]) * j) / k,
+            sea = coast(x, z) - PROMENADE_SEA_CLEAR,
+            land = onPath(x, z) - PROMENADE_BUILDING_CLEAR;
+          for (const v of [i - 1, i]) {
+            seaMax[v] = Math.min(seaMax[v], sea);
+            landMax[v] = Math.min(landMax[v], land);
+          }
+        }
+      }
+      path.forEach((_, i) => {
+        hs[i] = Math.max(w, Math.min(PROMENADE_TARGET / 2, seaMax[i]));
+        hl[i] = Math.max(w, Math.min(PROMENADE_TARGET - hs[i], landMax[i]));
+      });
+    }
     // Promenade variants (estimated): dark grey stone slabs (flag 1) or pinkish-beige interlocking pavers (flag 3),
     // chosen per road id; a light border band (flag 2) with a red edge line runs along both sides.
     const pr = random(hash(r.id + ":promenade")),
@@ -277,6 +353,9 @@ export function streets(
         surface.add(p, s, r, c, undefined, 0);
         surface.add(p, r, q, c, undefined, 0);
       };
+      // Half-widths at parameter t of this segment: seaward / landward, and the +normal / -normal side.
+      const wsAt = (t: number) => hs[i - 1] + (hs[i] - hs[i - 1]) * t,
+        wlAt = (t: number) => hl[i - 1] + (hl[i] - hl[i - 1]) * t;
       const wallHere =
         promenade &&
         coast((a[0] + b[0]) / 2 + (n[0] + m[0]) * 0.5 * seaward * w, (a[1] + b[1]) / 2 + (n[1] + m[1]) * 0.5 * seaward * w) <
@@ -291,7 +370,7 @@ export function streets(
               far = side * (w + edge);
             face(lo, hi, near, roadY, roadY + 0.14, curb);
             if (main)
-              strip(lo, hi, Math.min(near, side * (w + 0.12)), Math.max(near, side * (w + 0.12)), roadY + 0.18, kerbTrim);
+              strip(lo, hi, Math.min(near, side * (w + 0.12)), Math.max(near, side * (w + 0.12)), roadY + 0.2, kerbTrim);
             strip(
               lo,
               hi,
@@ -313,40 +392,45 @@ export function streets(
           strip(lo, hi, -w - edge, -w, 0.33, shoulder);
           strip(lo, hi, w, w + edge, 0.33, shoulder);
         }
-        strip(lo, hi, -w, w, roadY, base, promenade ? (pink ? 3 : 1) : 0);
+        const mid = (lo + hi) / 2,
+          wS = wsAt(mid),
+          wL = wlAt(mid),
+          wPlus = seaward > 0 ? wS : wL, // half-width on the +normal side
+          wMinus = seaward > 0 ? wL : wS;
+        strip(lo, hi, promenade ? -wMinus : -w, promenade ? wPlus : w, roadY, base, promenade ? (pink ? 3 : 1) : 0);
         if (promenade) {
           // Kerb line along the water edge: a raised ledge on the seaward side only.
-          const edgeAt = seaward * w,
-            inner = seaward * (w - 0.18);
-          face(lo, hi, edgeAt, roadY, roadY + 0.1, curb);
+          const edgeAt = seaward * wS,
+            inner = seaward * (wS - 0.18);
+          face(lo, hi, edgeAt, roadY, roadY + 0.14, curb);
           strip(
             lo,
             hi,
             Math.min(edgeAt, inner),
             Math.max(edgeAt, inner),
-            roadY + 0.1,
+            roadY + 0.14,
             curb,
           );
           // Light border band (flag 2) with a red edge line on both sides; the seaward one sits inside the ledge.
           for (const side of [-1, 1]) {
-            const o0 = side * (w - (side === seaward ? 0.18 : 0)),
+            const o0 = side * ((side === seaward ? wS : wL) - (side === seaward ? 0.18 : 0)),
               o1 = o0 - side * 0.34;
-            strip(lo, hi, Math.min(o0, o1), Math.max(o0, o1), roadY + 0.05, band, 2);
+            strip(lo, hi, Math.min(o0, o1), Math.max(o0, o1), roadY + 0.06, band, 2);
             const o2 = o1 - side * 0.07;
-            strip(lo, hi, Math.min(o1, o2), Math.max(o1, o2), roadY + 0.06, redLine);
+            strip(lo, hi, Math.min(o1, o2), Math.max(o1, o2), roadY + 0.1, redLine);
           }
           if (wallHere) {
             // Concrete sea wall on the seaward edge (kerb ledge side): top, sea face and land face.
-            const wo = seaward * w,
-              wf = seaward * (w + 0.45),
+            const wo = seaward * wS,
+              wf = seaward * (wS + 0.45),
               top = roadY + 0.55;
             strip(lo, hi, Math.min(wo, wf), Math.max(wo, wf), top, concrete.top);
             face(lo, hi, wf, -0.7, top, concrete.sea);
-            face(lo, hi, wo, roadY + 0.1, top, concrete.land);
+            face(lo, hi, wo, roadY + 0.14, top, concrete.land);
             // Rock breakwater blocks in front of the wall (instanced, seeded per road).
             for (let k = 0; k < 2; k++) {
               const t = lo + (hi - lo) * pr(),
-                off = seaward * (w + 0.8 + pr() * 2.8),
+                off = seaward * (wS + 0.8 + pr() * 2.8),
                 s = 0.7 + pr() * 1.1,
                 tone = 0.78 + pr() * 0.3,
                 yaw = pr() * 6.28,
@@ -362,7 +446,7 @@ export function streets(
           // White edge lines just inside the kerb/gutter (estimated marking, not mapped).
           for (const side of [-1, 1]) {
             const o0 = side * (w - 0.5);
-            strip(lo, hi, Math.min(o0, o0 - side * 0.13), Math.max(o0, o0 - side * 0.13), roadY + 0.07, edgeLine);
+            strip(lo, hi, Math.min(o0, o0 - side * 0.13), Math.max(o0, o0 - side * 0.13), roadY + 0.1, edgeLine);
           }
         }
       }
@@ -379,7 +463,7 @@ export function streets(
             Math.min(1, (pos + dash - travelled) / len),
             -0.12,
             0.12,
-            roadY + 0.08,
+            roadY + 0.12,
             paint,
           );
         }
@@ -394,8 +478,18 @@ export function streets(
               nl = Math.hypot(nx, nz) || 1,
               ux = (nx / nl) * seaward,
               uz = (nz / nl) * seaward, // unit vector towards the sea
-              side = kind === "bench" ? w - 0.75 : kind === "lamp" ? -(w - 0.25) : -(w + (kind === "kiosk" ? 2.4 : 1.3)),
+              side =
+                kind === "bench"
+                  ? wsAt(t) - 0.75
+                  : kind === "lamp"
+                    ? -(wlAt(t) - 0.25)
+                    : -(wlAt(t) + (kind === "kiosk" ? 2.4 : 1.3)),
               p = vertex(t, seaward * side, 0.2);
+            // Keep furniture off building footprints (estimated positions): skip it where one is too close.
+            if (onPath(p[0], p[2]) < (kind === "kiosk" ? 2 : kind === "umbrella" ? 1.2 : 0.5)) {
+              next[kind] += pitch[kind] * (0.8 + pr() * 0.4);
+              continue;
+            }
             if (kind === "lamp") put(props.lamp, p[0], p[1], p[2], Math.atan2(-uz, ux));
             else if (kind === "bench") put(props.bench, p[0], p[1], p[2], Math.atan2(ux, uz));
             else if (kind === "umbrella") put(props.umbrella, p[0], p[1], p[2], pr() * 6.28);

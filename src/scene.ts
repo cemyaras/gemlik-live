@@ -76,7 +76,7 @@ export async function createCity(
     trees = vegetation(v, land.height);
   // Landmark detail rides on the Buildings layer; added after the existing building draws.
   build.group.add(mosqueDetails(v.buildings, land.height), clockTower(land.height));
-  const roads = streets(v.roads, land.height, v.water, v.bounds),
+  const roads = streets(v.roads, land.height, v.water, v.bounds, v.buildings),
     cars = traffic(v.roads, land.height),
     fleet = boats(v);
   scene.add(

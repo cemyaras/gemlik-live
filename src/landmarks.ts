@@ -2,6 +2,7 @@ import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { bounds, hash, random, Triangles, triangulate } from "./geography";
 import type { Area, Building, Height, Point } from "./geography";
+import clockTowerData from "./clock-tower.json";
 
 // Landmark detail (stylised realism, docs/PROJECT_DECISIONS.md D2/D8). Only objects that OpenStreetMap confirms inside
 // the study area get detail: the mosque footprints below and the pier. The footprints, their names and the pier outline
@@ -22,7 +23,8 @@ export const LANDMARK_TEXT = {
 // vectors.json carries no point features, so the position is placed from the node's lat/lon with the project
 // projection (UTM 35N minus the projected bbox centre 29.154 E / 40.431 N; same maths as pipeline/vectors.py `local`):
 // lat 40.4318172, lon 29.1553894 -> x 115.65, z -93.59. Size, shape and colours are estimated (appearance only).
-export const CLOCK_TOWER = { id: "n11278530111", name: "Saat Kulesi", x: 115.65, z: -93.59, height: 13.2 };
+// The values live in clock-tower.json so scripts/browser-check.mjs and scripts/clock_tower_overlap.py share them.
+export const CLOCK_TOWER: { id: string; name: string; x: number; z: number; height: number } = clockTowerData;
 
 // OSM ways tagged amenity=place_of_worship + religion=muslim (building=mosque, one plain building=yes). vectors.json
 // carries no tags other than `name`, so the ids are listed here instead of changing the data schema.

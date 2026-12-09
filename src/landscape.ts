@@ -242,8 +242,19 @@ export function landscape(v: Vectors, t: Terrain) {
     const c = document.createElement("canvas");
     c.width = c.height = 512;
     const g = c.getContext("2d")!;
-    g.filter = `blur(${px}px)`;
-    g.drawImage(mask, 0, 0, 512, 512);
+    const hasFilter = typeof (g as { filter?: string }).filter === "string"; // absent on Safari
+    if (hasFilter) {
+      g.filter = `blur(${px}px)`;
+      g.drawImage(mask, 0, 0, 512, 512);
+    } else {
+      // No ctx.filter (e.g. Safari; fallback unverified): cheap blur by down- then up-scaling with smoothing.
+      const n = Math.max(8, Math.round(512 / (px * 0.7))),
+        s = document.createElement("canvas");
+      s.width = s.height = n;
+      s.getContext("2d")!.drawImage(mask, 0, 0, n, n);
+      g.imageSmoothingQuality = "high";
+      g.drawImage(s, 0, 0, 512, 512);
+    }
     return g.getImageData(0, 0, 512, 512);
   };
   const wide = blurred(22),
