@@ -28,24 +28,22 @@ Run the build, type-check, test and data-validation commands that `AGENTS.md` li
 
 ## Return
 
-Reply concisely with three parts:
+Reply concisely with four parts:
 1. **Changed files**, one line each saying what changed.
 2. **Validation**: each command and its actual result.
 3. **Unresolved issues**: failures, skipped checks, assumptions, deviations from the task, risks.
+4. **Artifacts** (only when review was requested): the artifact dir path. Never inline the diff.
 
-## Review handoff
+## Review handoff (file-based)
 
-- Check git status before making changes.
-- Preserve existing user changes.
-- When a review is requested, collect the actual Git diff
-  for the changes introduced by your task.
-- Include newly created files in the diff.
-- Exclude unrelated changes, secrets and large generated data.
-- Return the diff separately from the implementation summary.
-- If the diff is too large or existing changes cannot be
-  separated, report the limitation explicitly.
-- Never stage, commit or push changes to obtain a diff.
-- Capture the original content of affected files before
-  editing when a review is required.
-- Use git diff --no-index to compare before and after
-  snapshots when normal git diff is insufficient.
+Applies when the Orchestrator asks for review and gives an artifact dir `.harness/artifacts/<task-id>/round-<n>/`. Layout is defined in the Orchestrator.
+
+- Before changes: run `git status --short` and record the output. Preserve existing user changes; never revert them.
+- Before editing, snapshot every affected file under `.harness/artifacts/<task-id>/baseline/` (mandatory for files already modified before the task).
+- Write `round-<n>/changes.patch`: real unified diff of ONLY this task's changes against the task baseline, including new files (`git diff --no-index /dev/null <new-file>` or against the baseline snapshot). Do not stage (`git add`, `git add -N`), commit or push.
+- Exclude unrelated user changes, secrets and large generated/raw data (`public/data/*.json`, `data/raw/`, `.cache/`, `.env*`). Check the patch for secrets before finishing.
+- Write `round-<n>/validation.md`: baseline `git status --short` (pre-existing user changes excluded), scope summary, changed files, commands run with actual pass/fail and trimmed key output, skipped checks and why, HEAD commit hash, UTC timestamp (`date -u +%Y-%m-%dT%H:%M:%SZ`).
+- If changes cannot be separated from pre-existing user changes, or the diff is too large, say so in validation.md and do not claim a clean diff.
+- Correction rounds: write to the new round dir the Orchestrator gives you; `changes.patch` stays cumulative vs the task baseline. Never reuse or overwrite a round dir; never delete other tasks' artifact dirs.
+- If review is requested but no artifact dir was given, report this and ask. Do not invent one.
+

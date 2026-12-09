@@ -27,6 +27,8 @@ npm run dev        # Vite prints the URL; it includes the /gemlik-live/ base pat
 npm run build      # tsc --noEmit && vite build (CI runs exactly this)
 .venv/bin/python pipeline/prepare.py --verify-only   # validate public/data
 .venv/bin/python pipeline/prepare.py                 # rebuild data (network; replaces public/data/*.json)
+python3 -I scripts/task.py list|show|check|set ...   # TASKS.md status (rules in script header)
+python3 -I -m unittest discover -s scripts -p 'test_*.py'   # script tests
 ```
 
 There is no test runner, linter or e2e suite yet, and CI does not validate data. Before calling a change done: `npm run build` passes; `--verify-only` passes if data or the pipeline changed; for rendering/UI changes, check desktop and a coarse-pointer (mobile) viewport in a browser, or say plainly that you could not.
@@ -57,4 +59,4 @@ There is no test runner, linter or e2e suite yet, and CI does not validate data.
 17. Respect the base path `/gemlik-live/`: new static assets and fetches go through Vite's base or `import.meta.env.BASE_URL`.
 
 **Task management**
-18. `TASKS.md` holds task status; `ROADMAP.md` holds scope and acceptance. Mark a task DONE only with verification evidence recorded in its `TASKS.md` row.
+18. `TASKS.md` holds task status; `ROADMAP.md` holds scope and acceptance. Mark a task DONE only with verification evidence recorded in its `TASKS.md` row. Change status only via `scripts/task.py set`.

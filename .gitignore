@@ -29,3 +29,6 @@ npm-debug.log*
 .DS_Store
 .idea/
 .vscode/
+
+# Harness agent artifacts (temporary)
+.harness/artifacts/
