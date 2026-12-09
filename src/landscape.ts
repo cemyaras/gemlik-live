@@ -201,6 +201,10 @@ export function landscape(v: Vectors, t: Terrain) {
   const uniforms = {
     uTime: { value: 0 },
     daylight: { value: 1 },
+    // Sky reflection tint and sun glint colour, driven by setHour (scene.ts); linear colours.
+    uSky: { value: new T.Color("#dbe6e6") },
+    uSkyMix: { value: 0.05 },
+    uGlint: { value: new T.Color("#fff1d6") },
     shore: { value: shoreTex },
   };
   const waterMat = new T.ShaderMaterial({
@@ -211,7 +215,7 @@ export function landscape(v: Vectors, t: Terrain) {
     void main(){p=position.xz;st=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
   `,
     fragmentShader: `
-    varying vec2 p; varying vec2 st; uniform float uTime; uniform float daylight; uniform sampler2D shore;
+    varying vec2 p; varying vec2 st; uniform float uTime; uniform float daylight; uniform float uSkyMix; uniform vec3 uSky; uniform vec3 uGlint; uniform sampler2D shore;
     float hash21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
     float noise(vec2 p){
       vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -222,10 +226,11 @@ export function landscape(v: Vectors, t: Terrain) {
       float swell=noise(p*.012+vec2(t*.012,0.));
       float fleck=sin(p.y*.89+p.x*.18+noise(p*.10)*3.1+t);
       float glint=smoothstep(.80,.998,fleck)*smoothstep(.50,.84,noise(vec2(p.x*.12,p.y*.26)+t*.02))*smoothstep(.22,.80,swell);
-      vec3 deep=vec3(.065,.245,.29),shallows=vec3(.19,.44,.39);
+      vec3 deep=vec3(.032,.165,.30),shallows=vec3(.13,.45,.46);
       vec3 c=mix(deep,shallows,clamp(bank*1.8+.06+.19*swell,0.,1.));
-      c+=glint*vec3(.16,.19,.16)*clamp(1.-fwidth(fleck)*.4,0.,1.);
-      c=mix(c*vec3(.16,.25,.34),c,daylight);
+      c=mix(c,uSky,(uSkyMix+.05*swell)*daylight+.05*(1.-daylight));
+      c+=glint*uGlint*.17*clamp(1.-fwidth(fleck)*.4,0.,1.);
+      c=mix(c*vec3(.12,.2,.31),c,daylight);
       gl_FragColor=vec4(c,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>

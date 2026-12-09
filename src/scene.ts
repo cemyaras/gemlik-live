@@ -43,9 +43,17 @@ export async function createCity(
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.07;
-  const scene = new T.Scene(),
-    sky = new T.Color("#e3e9df");
-  scene.background = sky;
+  const scene = new T.Scene();
+  // Sky: a tiny vertical gradient canvas, redrawn in setHour (not per frame) and shown as the scene background.
+  const skyCanvas = document.createElement("canvas");
+  skyCanvas.width = 4;
+  skyCanvas.height = 256;
+  const skyCtx = skyCanvas.getContext("2d")!,
+    skyTexture = new T.CanvasTexture(skyCanvas);
+  skyTexture.colorSpace = T.SRGBColorSpace;
+  skyTexture.generateMipmaps = false;
+  skyTexture.minFilter = skyTexture.magFilter = T.LinearFilter;
+  scene.background = skyTexture;
   const camera = new T.OrthographicCamera(-700, 700, 600, -600, 1, 6500);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
@@ -187,11 +195,46 @@ export async function createCity(
   const convergence = gridConvergence(v.origin[0], v.origin[1]),
     sinGamma = Math.sin(convergence),
     cosGamma = Math.cos(convergence);
-  const dusk = new T.Color("#f5ba82"),
+  // Time-of-day palette (photo study: hazy day, golden-orange dusk, violet/navy cloud tones). Scratch colours are reused.
+  const sunLow = new T.Color("#ffa65a"),
+    sunGold = new T.Color("#ffc47c"),
     noon = new T.Color("#fff1d6"),
-    night = new T.Color("#293e46"),
-    daySky = new T.Color("#e3e9df"),
-    horizon = new T.Color("#dec9b3");
+    moon = new T.Color("#9db4e0"),
+    zenith = [
+      new T.Color("#0c1626"), // night
+      new T.Color("#3d4a7a"), // golden hour: navy-violet
+      new T.Color("#a9c5dc"), // day
+    ],
+    haze = [
+      new T.Color("#27364f"),
+      new T.Color("#f2a566"),
+      new T.Color("#e2e9e1"),
+    ],
+    band = [
+      new T.Color("#1a2540"),
+      new T.Color("#9a6a8e"),
+      new T.Color("#cbdbe0"),
+    ],
+    skyAmbient = [
+      new T.Color("#8da4d4"),
+      new T.Color("#f0c0a6"),
+      new T.Color("#fff3db"),
+    ],
+    groundAmbient = [
+      new T.Color("#2b3442"),
+      new T.Color("#8a7a78"),
+      new T.Color("#879a83"),
+    ],
+    top = new T.Color(),
+    mid = new T.Color(),
+    low = new T.Color(),
+    scratch = new T.Color();
+  // Blend the night -> golden hour -> day triple: `gold` weights the middle entry, `day` the last.
+  const blend = (out: T.Color, set: T.Color[], gold: number, day: number) =>
+    out
+      .copy(set[0])
+      .lerp(set[1], gold)
+      .lerp(set[2], day);
   let lastShadowAngle = NaN;
   function setHour(hour: number) {
     const angle =
@@ -218,15 +261,37 @@ export async function createCity(
       (1.75 + warm * 0.95) * T.MathUtils.smoothstep(vertical, -0.02, 0.13);
     bed.visible = vertical > 0.005;
     bed.material.opacity = 0.18 * T.MathUtils.smoothstep(vertical, 0.005, 0.16);
-    sun.color.copy(dusk).lerp(noon, warm);
-    ambient.intensity = 0.28 + 1.27 * daytime;
-    ambient.color.set("#bbd6e8").lerp(noon, daytime * 0.82);
-    sky
-      .copy(night)
-      .lerp(horizon, daytime)
-      .lerp(daySky, T.MathUtils.smoothstep(vertical, 0.02, 0.28));
+    // Elevation-driven curve: `gold` peaks with the sun just above the horizon, `bright` is full day.
+    const gold = T.MathUtils.smoothstep(vertical, -0.14, 0.02) *
+        (1 - T.MathUtils.smoothstep(vertical, 0.08, 0.42)),
+      bright = T.MathUtils.smoothstep(vertical, 0.03, 0.34),
+      goldLight = T.MathUtils.smoothstep(vertical, -0.02, 0.1);
+    sun.color
+      .copy(sunLow)
+      .lerp(sunGold, T.MathUtils.smoothstep(warm, 0, 0.3))
+      .lerp(noon, T.MathUtils.smoothstep(warm, 0.3, 1));
+    ambient.intensity = 0.45 + 1.2 * daytime + 0.25 * gold;
+    blend(ambient.color, skyAmbient, gold * 0.8, bright);
+    blend(ambient.groundColor, groundAmbient, gold * 0.8, bright);
+    blend(top, zenith, gold, bright);
+    blend(mid, band, gold, bright);
+    blend(low, haze, gold, bright);
+    const g = skyCtx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, top.getStyle());
+    g.addColorStop(0.5, mid.getStyle());
+    g.addColorStop(0.85, low.getStyle());
+    g.addColorStop(1, scratch.copy(low).lerp(noon, 0.18 * bright).getStyle());
+    skyCtx.fillStyle = g;
+    skyCtx.fillRect(0, 0, 4, 256);
+    skyTexture.needsUpdate = true;
+    land.uniforms.uSky.value.copy(low);
+    land.uniforms.uSkyMix.value = 0.05 + 0.2 * gold;
+    land.uniforms.uGlint.value
+      .copy(moon)
+      .lerp(sun.color, goldLight)
+      .multiplyScalar(0.55 + 0.45 * goldLight + 0.5 * gold);
     land.uniforms.daylight.value = daytime;
-    build.walls.emissiveIntensity = 0.52 * (1 - daytime);
+    build.walls.emissiveIntensity = 1.25 * (1 - daytime);
     if (
       !Number.isFinite(lastShadowAngle) ||
       Math.abs(lastShadowAngle - angle) > 0.035
@@ -370,6 +435,7 @@ export async function createCity(
       }
       for (const texture of textures) texture.dispose();
       land.uniforms.shore.value.dispose();
+      skyTexture.dispose();
       sun.shadow.dispose();
       renderer.dispose();
     },

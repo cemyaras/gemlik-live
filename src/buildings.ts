@@ -53,6 +53,28 @@ export function architecture(items: Building[], height: Height) {
     side: T.DoubleSide,
     roughness: 0.93,
   });
+  // Night windows: a seeded per-building occupancy (`lit` attribute) decides, per window cell, whether it glows
+  // and whether the light is warm or cool. No extra draw calls or textures; the day look is untouched.
+  walls.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "void main() {",
+        "attribute float lit;\nvarying float vLit;\nvoid main() {\n\tvLit = lit;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", "varying float vLit;\nvoid main() {")
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+	{
+		vec2 cell = vec2(floor(vEmissiveMapUv.x) * 2. + step(.44, fract(vEmissiveMapUv.x)), floor(vEmissiveMapUv.y));
+		float h = fract(sin(dot(cell + vLit * 97., vec2(127.1, 311.7))) * 43758.5453);
+		float h2 = fract(h * 7.31);
+		float on = step(h, vLit) * (.62 + .38 * h2);
+		totalEmissiveRadiance *= on * mix(vec3(1.), vec3(.78, .9, 1.12), step(.86, h2));
+	}`,
+      );
+  };
   const mat = new T.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.88,
@@ -69,13 +91,13 @@ export function architecture(items: Building[], height: Height) {
   >();
   const furnishings: { matrix: T.Matrix4; color: T.Color }[] = [];
   const roofColors = [
-    "#bd7254",
-    "#a7563f",
-    "#d08863",
-    "#bd6349",
-    "#a25d46",
-    "#c2896a",
-    "#ab7158",
+    "#b5532f",
+    "#a64a2b",
+    "#c0603a",
+    "#b85a38",
+    "#9a4a30",
+    "#c27148",
+    "#8e4a32",
   ];
   const wallColors = [
     "#f1e4ca",
@@ -104,6 +126,8 @@ export function architecture(items: Building[], height: Height) {
       });
     const chunk = chunks.get(key)!,
       rand = random(hash(item.id));
+    // Own stream so the roof/prop sequence above stays unchanged: most buildings keep ~half their windows lit.
+    const lit = 0.22 + 0.74 * random(hash(item.id + ":lit"))();
     const h = item.height,
       base = height(cx, cz);
     const floors = Math.max(1, Math.round(h / 3.1));
@@ -165,8 +189,8 @@ export function architecture(items: Building[], height: Height) {
         const cols = Math.max(1, Math.round(len / 3.5)),
           u0: Point = [0, (ya - base) / 3.1],
           u1: Point = [cols, (yb - base) / 3.1];
-        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]]);
-        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1]);
+        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]], lit);
+        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1], lit);
         chunk.wallOwner.push(item, item);
         if (!flat) {
           const pa = transverse(a) - mid,

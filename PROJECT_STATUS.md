@@ -72,7 +72,7 @@ Severity: **H** visible or accuracy defect with a clear fix, **M** quality or ri
 - **S2 (M) Boats move in reverse.** Each boat oscillates along a fixed heading without turning, so half the time it travels stern-first; peak speed is only about 0.1–0.4 m/s. 12 boats × 3 meshes = 36 non-instanced draw calls.
 - **S3 (M) Cars teleport and ignore the network.** Position wraps with `% total` at the end of each way; no junctions, braking, signals or night headlights; bridges are draped on terrain.
 - **S4 (M) Trees may spawn on buildings or roads.** Seeds ignore buildings (482 m² of park/grass is covered by buildings, *computed*) and paths. Tree count not measured (estimated 100–150).
-- **S5 (L) Night look is uniform:** one emissive texture lights all windows equally; no street lamps, moon or stars.
+- **S5 (L) Night look is uniform:** partly mitigated: windows now vary per building/window (seeded) and a night sky gradient exists (see `docs/ARCHITECTURE.md` §5); still no street lamps, moon or stars.
 - **S6 (L) Roofs are gable for every non-flat building** including sheds; `roof:shape` is read but only `flat` is honoured.
 - **S7 (L) The two inland water polygons are flat colour** while the sea is animated.
 

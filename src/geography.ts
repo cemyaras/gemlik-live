@@ -147,16 +147,19 @@ export class Triangles {
   positions: number[] = [];
   colors: number[] = [];
   uvs: number[] = [];
+  lit: number[] = [];
   add(
     a: Vertex,
     b: Vertex,
     c: Vertex,
     color: THREE.Color,
     uv?: [Point, Point, Point],
+    lit?: number,
   ) {
     this.positions.push(...a, ...b, ...c);
     for (let i = 0; i < 3; i++) this.colors.push(color.r, color.g, color.b);
     if (uv) this.uvs.push(...uv[0], ...uv[1], ...uv[2]);
+    if (lit !== undefined) this.lit.push(lit, lit, lit);
   }
   mesh(mat: THREE.Material) {
     const g = new THREE.BufferGeometry();
@@ -167,6 +170,8 @@ export class Triangles {
     g.setAttribute("color", new THREE.Float32BufferAttribute(this.colors, 3));
     if (this.uvs.length)
       g.setAttribute("uv", new THREE.Float32BufferAttribute(this.uvs, 2));
+    if (this.lit.length)
+      g.setAttribute("lit", new THREE.Float32BufferAttribute(this.lit, 1));
     g.computeVertexNormals();
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, mat);

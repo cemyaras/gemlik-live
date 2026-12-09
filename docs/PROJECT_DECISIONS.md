@@ -7,13 +7,13 @@ Single source of truth for product decisions. Recorded 2026-12-08 from the proje
 | ID | Topic | Decision |
 | --- | --- | --- |
 | D1 | Geographic scope | Entire Gemlik city center. Today's data covers only a 1.0 km² part of it (see DATA_SOURCES.md §1). |
-| D2 | Visual style | A balance between miniature aesthetics and realism. Existing identity (palette, cut-section base, typography, orthographic atlas camera) is preserved unless a later decision changes it. |
+| D2 | Visual style | A balance between miniature aesthetics and realism. Refined 2026-12-09: visual target is "stylised realism" (see O2). Gemlik should look recognisably like the real Gemlik (real geography and architecture, detailed, aesthetic). Existing identity (palette, cut-section base, typography, orthographic atlas camera) is preserved unless a later decision changes it. Photo-realistic third-party 3D tiles are not used (runtime external services, section 2). |
 | D3 | Platforms | Desktop and mobile web browsers. |
 | D4 | Purpose | Personal, non-commercial, open-source project. |
 | D5 | Building heights | Research alternative geographic data sources first, before relying on estimates or field surveys. Until a source is chosen, heights stay labelled "estimated". |
 | D6 | Languages | Turkish and English. |
 | D7 | Simulation | Simulated city activity combined with real weather and current local time. |
-| D8 | Priority | Balance geographic accuracy and visual quality. Neither is sacrificed wholesale for the other. |
+| D8 | Priority | Balance geographic accuracy and visual quality. Neither is sacrificed wholesale for the other. Refined 2026-12-09: visual quality is currently prioritised; geographic accuracy is not sacrificed. Estimated values must stay labelled as estimated (D5). |
 | D9 | Deployment | GitHub Pages (static hosting). |
 
 ## 2. Policy: external services vs the offline principle
@@ -32,7 +32,7 @@ The earlier rule "no external services, works offline after load" conflicts with
 | ID | Question | Notes |
 | --- | --- | --- |
 | O1 | Exact boundary of "entire Gemlik city center" (bbox or polygon, sea and hinterland included?) | Blocks pipeline scaling work and data volume estimates. |
-| O2 | What "balance between miniature and realism" means in concrete terms | Suggest reference screenshots and a short checklist when visual work starts. |
+| O2 | What "balance between miniature and realism" means in concrete terms | **Decided in principle 2026-12-09** as "stylised realism" (see D2, D8). The concrete checklist is still to be written from the reference set; no performance targets are implied. Approved visual work order: (1) reference set and light/atmosphere pass; (2) road/pavement design; (3) roof and facade variety; (4) sea and shoreline; (5) vegetation; (6) landmarks (hand-modelled, labelled); (7) textures/PBR only after O3/O10 and licences are settled. |
 | O3 | Supported browser/device matrix and performance targets (frame rate, load time, download size, memory) | No targets have been approved. No target numbers may be written into code or docs as requirements until decided. Baseline measurements (ROADMAP P0) come first. |
 | O4 | Code licence for the public repository | The GitHub repository is public and currently has no LICENSE file. Compatibility with ODbL data redistribution (README states the combined extract is ODbL 1.0) and Copernicus terms must be reviewed. Nothing here grants or assumes any permission. |
 | O5 | Acceptability of datasets whose licence restricts commercial use or redistribution | "Non-commercial" (D4) does not by itself settle open-source redistribution or share-alike compatibility. Decide per dataset after a licence check. |
