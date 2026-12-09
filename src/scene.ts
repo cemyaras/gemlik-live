@@ -2,6 +2,7 @@ import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { architecture } from "./buildings";
 import { landscape, vegetation } from "./landscape";
+import { isMosque, LANDMARK_TEXT, mosqueDetails } from "./landmarks";
 import { boats, streets, traffic } from "./mobility";
 import { bounds, gridConvergence } from "./geography";
 import type { Building } from "./geography";
@@ -73,6 +74,8 @@ export async function createCity(
   const land = landscape(v, t),
     build = architecture(v.buildings, land.height),
     trees = vegetation(v, land.height);
+  // Landmark detail rides on the Buildings layer; added after the existing building draws.
+  build.group.add(mosqueDetails(v.buildings, land.height));
   const roads = streets(v.roads, land.height, v.water, v.bounds),
     cars = traffic(v.roads, land.height),
     fleet = boats(v);
@@ -145,6 +148,15 @@ export async function createCity(
     controls.update();
   };
   home();
+  // Measurement-build only (same flag as __gemlikRenderInfo): close-up camera for scripts/browser-check.mjs.
+  if (import.meta.env.VITE_EXPOSE_RENDERER_INFO === "1")
+    (window as unknown as Record<string, unknown>).__gemlikFocus = (x: number, z: number, zoom: number) => {
+      controls.target.set(x, land.height(x, z), z);
+      camera.position.copy(controls.target).addScaledVector(direction, extent * 2);
+      camera.zoom = zoom;
+      camera.updateProjectionMatrix();
+      controls.update();
+    };
   function resize() {
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
@@ -335,13 +347,15 @@ export async function createCity(
     }
     const item = hit.object.userData.owners[hit.faceIndex] as Building;
     const provenance = item.heightSource.replace(/[_-]/g, " ");
+    const mosque = isMosque(item);
     onInspect({
-      title: item.name || "Building",
+      title: item.name || (mosque ? LANDMARK_TEXT.mosque : "Building"),
       kind: "Building footprint",
       details: [
         item.source + " · " + item.id,
         item.height.toFixed(1) + " m · " + provenance + " height",
         "Procedural roof and facade",
+        ...(mosque ? [LANDMARK_TEXT.mosqueDetail] : []),
       ],
     });
   };

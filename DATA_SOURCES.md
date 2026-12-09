@@ -62,6 +62,10 @@ DM Sans and Instrument Serif (SIL OFL, licence files in `public/fonts/`), Lucide
 | Road surface, kerbs, sidewalks, markings, promenade | **Procedural** | Asphalt tone by class, paler paving for pedestrian ways; the shoulder band on both sides, `min(0.62, 0.1 × width)` m each (`src/mobility.ts`, same ratio as the pipeline clearance cap), becomes a raised sidewalk with a kerb face on main roads ≥ 5 m and other vehicle roads ≥ 4.4 m wide (never wider than the cleared width), a plain flat shoulder otherwise; dashed centre line on main roads ≥ 6 m wide (solid on primary and above). A footway or pedestrian way within 25 m of the coastline is drawn as paved promenade (pale block pattern, kerb on the seaward side). None of this is mapped. Bridges and culverts are drawn draped on the terrain. |
 | Coastline / sea polygon | **Real (mapped), coarse** | From 5 OSM coastline ways; a 38-vertex polygon. The sea plane at a constant 0.32 m is a visual choice. |
 | Parks, grass, pedestrian zone, pier | **Real (mapped)** | 5 parks, 1 grass (21.5k m² together), 1 pedestrian area, 1 pier (2,101 m²). Draped at +0.18 m (pier at least 1.2 m). |
+| Mosque footprints and names | **Real (mapped)** | Six OSM `place_of_worship` + `religion=muslim` buildings (3 named in `name`: Emetullah Hatun Cami, Asım Kocabıyık Camii, Balık Pazarı Yeni Cami); the footprint is the same OSM polygon as any building, its height is still estimated. |
+| Mosque domes and minarets | **Estimated** | Drawn on those six footprints only: dome radius from footprint area, one minaret (two above 500 m²) at a footprint corner, 20–27 m tall. Position, count, size and shape are not surveyed. |
+| Pier deck detail | **Estimated** | The pier outline (`w77362926`) is mapped; plank texture, fascia, piles and railings are generated, not surveyed. |
+| Not modelled | n/a | "Saat Kulesi" (node `n11278530111`, `historic=memorial`, not verified as a clock tower); Ulu Cami, Orhan Gazi Camii, Atatürk monument and Zeytin Müzesi are not in the OSM extract. Kapalı Çarşı (`w1378077445`) is a plain building with a name only. |
 | Inland water (2 polygons) | **Real (mapped)** | Flat colour, not animated. Waterways (canal, ditch) are not drawn. |
 | Terrain | **Measured, coarse** | 25 m grid from a DSM. Contains building and canopy bias; flat zero over the sea; interpolated across the coastline. |
 | Trees | **Procedural** | OSM has no `natural=tree` nodes here. Instanced trees are scattered inside park, grass and wood polygons (every 13 m for parks, 24 m for grass, 9 m for wood) with fixed seed 140312. Not checked against buildings or paths inside those polygons. |
@@ -77,7 +81,7 @@ DM Sans and Instrument Serif (SIL OFL, licence files in `public/fonts/`), Lucide
 3. Roads ignore `bridge`, `layer`, `tunnel`, `lanes`, `surface` and `maxspeed`; there is no junction topology, sidewalk, crossing, parking or street furniture.
 4. The OSM snapshot is a single point in time (2026-12-08) and is cached without refresh. The Overture release is pinned.
 5. Footprints are clipped to the bbox, leaving partial buildings along the edges.
-6. No POI or landmark semantics (mosques, school, mall, pier) are used in rendering even though OSM tags them.
+6. Landmark semantics are used only for the six mosques (dome/minaret) and the pier (deck detail); school and mall tags are not used in rendering.
 7. Only 7 buildings have a name.
 
 ## 5. Reproducibility

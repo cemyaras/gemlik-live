@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Browser verification for Gemlik Live (Playwright library + installed Chrome; no browser download).
 //
-//   npm run check:browser -- [--scenario smoke|p1-1-shadows|baseline] [--out DIR] [--url URL]
+//   npm run check:browser -- [--scenario smoke|p1-1-shadows|baseline|closeup] [--out DIR] [--url URL]
 //                            [--preview] [--headed] [--profile desktop|mobile]
 //                            [--timeout SECONDS] [--comprehensive] [--expose-info] [--only renderinfo]
 //
@@ -38,7 +38,7 @@ const opt = (name) => {
   return i < 0 ? undefined : args[i + 1];
 };
 const flag = (name) => args.includes(`--${name}`);
-const SCENARIOS = ["smoke", "p1-1-shadows", "baseline"];
+const SCENARIOS = ["smoke", "p1-1-shadows", "baseline", "closeup"];
 const scenario = opt("scenario") ?? "smoke";
 const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z/, "Z");
 const outDir = path.resolve(root, opt("out") ?? `.harness/artifacts/browser-check/${stamp}`);
@@ -416,6 +416,38 @@ async function runViews(page, ctx, grabInfo) {
   ctx.check(only ? "renderinfo views visited" : "baseline captured", only ? true : !!i.frames && i.resources.rows.length > 0, only ? "" : `${i.frames.frameCount} frames, ${i.resources.rows.length} resources`);
 }
 
+// Close-up views (visual critique of landmarks/trees): needs --expose-info (window.__gemlikFocus) and --preview or dev.
+async function runCloseup(page, ctx) {
+  if (!(await page.evaluate(() => typeof window.__gemlikFocus === "function"))) {
+    ctx.check("closeup needs --expose-info (window.__gemlikFocus)", false);
+    return;
+  }
+  const vec = JSON.parse(readFileSync(path.join(root, "public/data/vectors.json"), "utf8"));
+  const centre = (list, id) => {
+    const r = list.find((f) => f.id === id).rings[0];
+    const xs = r.map((p) => p[0]), zs = r.map((p) => p[1]);
+    return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2];
+  };
+  const views = [
+    ["mosque-asim-kocabiyik", centre(vec.buildings, "w749755666"), 9],
+    ["mosque-balik-pazari", centre(vec.buildings, "w1378080523"), 11],
+    ["pier", centre(vec.areas, "w77362926"), 6],
+    ["park-trees", centre(vec.areas, "w393247749"), 8],
+    ["park-trees-near", centre(vec.areas, "w393247749"), 14],
+  ];
+  await withControls(page, async () => {
+    if ((await page.locator("#cycle").getAttribute("aria-pressed")) === "true") await page.locator("#cycle").click();
+    await setHour(page, 14);
+  });
+  for (const [label, [x, z], zoom] of views) {
+    await page.evaluate(([a, b, c]) => window.__gemlikFocus(a, b, c), [x, z, zoom]);
+    await settle(page, 1200);
+    await page.screenshot({ path: ctx.shot(`closeup-${label}`) });
+    ctx.info[`closeup_${label}`] = { x: +x.toFixed(1), z: +z.toFixed(1), zoom };
+  }
+  ctx.check("closeup views captured", true, `${views.length} views`);
+}
+
 // ---- main ---------------------------------------------------------------
 try {
   report.url = await startServer();
@@ -457,7 +489,7 @@ try {
       check(`profile pointer matches (${name})`, res.info.coarsePointer === (name === "mobile"));
       await page.screenshot({ path: shot("page") });
       const ctx = { check, info: res.info, shot, tools, readyMs };
-      await (scenario === "smoke" ? runSmoke : scenario === "baseline" ? runBaseline : runShadows)(page, ctx);
+      await (scenario === "smoke" ? runSmoke : scenario === "baseline" ? runBaseline : scenario === "closeup" ? runCloseup : runShadows)(page, ctx);
       if (scenario === "p1-1-shadows") await runSmoke(page, ctx);
     } catch (e) {
       check("scenario ran without exception", false, String(e.message).split("\n")[0]);

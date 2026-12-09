@@ -10,6 +10,7 @@ import {
   bounds,
 } from "./geography";
 import type { Building, Point, Height, Terrain, Vectors } from "./geography";
+import { pierDetail } from "./landmarks";
 
 const vertexMat = () =>
   new T.MeshStandardMaterial({
@@ -174,10 +175,12 @@ export function landscape(v: Vectors, t: Terrain) {
   };
   const areas = new Triangles();
   for (const a of v.areas) {
-    const pier = a.kind === "pier";
-    const h: Height = pier
-      ? (x, z) => Math.max(1.2, height(x, z) + 0.35)
-      : (x, z) => height(x, z) + 0.18;
+    if (a.kind === "pier") {
+      // Mapped outline, estimated detail (planks, piles, railings): own textured mesh, see landmarks.ts.
+      parks.add(pierDetail(a, height));
+      continue;
+    }
+    const h: Height = (x, z) => height(x, z) + 0.18;
     surface(a.rings, h, areas, layers[a.kind ?? "grass"] ?? "#a9b98d");
   }
   if (areas.positions.length) parks.add(areas.mesh(vertexMat()));
