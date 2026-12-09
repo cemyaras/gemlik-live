@@ -38,7 +38,7 @@ The Orchestrator decides status changes and delegates the edit to Worker, which 
 | P0.6 | TODO | P0 | – | |
 | P0.7 | TODO | P0 | – | |
 | P0.8 | TODO | P0 | – | Ask owner before deleting anything |
-| P1.1 | IN_REVIEW | P1 early | P0.3 (soft) | Owner chose option B (cars stop casting shadows) 2026-12-09; build ✓ 2026-12-09; browser check pending |
+| P1.1 | DONE | P1 early | P0.3 (soft) | Owner chose option B (cars stop casting shadows) 2026-12-09; build ✓ 2026-12-09; browser check pending; Owner chose option B (cars stop casting shadows) 2026-12-09; 71d8e95 removes car castShadow; build ✓; Reviewer APPROVE-WITH-GAPS (.harness/artifacts/P1.1-BROWSER-20261209T113000Z/round-1 and P1.1-VERIFY-20261209T112000Z/round-1): desktop+mobile browser check passed on preview, pre-fix control ghost ratio 0.471/0.228 vs fixed 0.038/0.049 (pixel check is heuristic), smoke + same-origin ✓, 0 console errors. Not verified: iOS Safari, real GPU, other hours, 1280×720. |
 | P1.2 | TODO | P1 early | P0.3 (soft) | |
 | P1.3 | TODO | P1 | P0.3 (soft) | |
 | P1.4 | TODO | P1 | P0.3 (soft) | |

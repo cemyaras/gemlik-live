@@ -68,7 +68,7 @@ Severity: **H** visible or accuracy defect with a clear fix, **M** quality or ri
 
 ### Simulation and rendering bugs *(code)*
 
-- **S1 (H) Stale shadows for moving objects.** Fixed in code (owner choice B, 2026-12-09): cars no longer cast shadows, so nothing that moves casts one. `shadowMap.autoUpdate = false` stays. Browser verification (day cycle paused, cars moving) is pending.
+- **S1 (H) Stale shadows for moving objects.** Fixed in code (owner choice B, 2026-12-09): cars no longer cast shadows, so nothing that moves casts one. `shadowMap.autoUpdate = false` stays. Browser verification done 2026-12-09 (desktop + mobile on preview; see TASKS.md P1.1); not verified on iOS Safari, real GPU, other hours or 1280×720.
 - **S2 (M) Boats move in reverse.** Each boat oscillates along a fixed heading without turning, so half the time it travels stern-first; peak speed is only about 0.1–0.4 m/s. 12 boats × 3 meshes = 36 non-instanced draw calls.
 - **S3 (M) Cars teleport and ignore the network.** Position wraps with `% total` at the end of each way; no junctions, braking, signals or night headlights; bridges are draped on terrain.
 - **S4 (M) Trees may spawn on buildings or roads.** Seeds ignore buildings (482 m² of park/grass is covered by buildings, *computed*) and paths. Tree count not measured (estimated 100–150).

@@ -25,13 +25,14 @@ Read the section you need, not the whole file. Search by heading or issue ID.
 npm ci
 npm run dev        # Vite prints the URL; it includes the /gemlik-live/ base path
 npm run build      # tsc --noEmit && vite build (CI runs exactly this)
+npm run check:browser -- --scenario smoke|p1-1-shadows   # Playwright + installed Chrome, desktop+mobile; see visual-validation skill
 .venv/bin/python pipeline/prepare.py --verify-only   # validate public/data
 .venv/bin/python pipeline/prepare.py                 # rebuild data (network; replaces public/data/*.json)
 python3 -I scripts/task.py list|show|check|set ...   # TASKS.md status (rules in script header)
 python3 -I -m unittest discover -s scripts -p 'test_*.py'   # script tests
 ```
 
-There is no test runner, linter or e2e suite yet, and CI does not validate data. Before calling a change done: `npm run build` passes; `--verify-only` passes if data or the pipeline changed; for rendering/UI changes, check desktop and a coarse-pointer (mobile) viewport in a browser, or say plainly that you could not.
+There is no test runner, linter or unit/e2e suite yet (only the `check:browser` script, not in CI), and CI does not validate data. Before calling a change done: `npm run build` passes; `--verify-only` passes if data or the pipeline changed; for rendering/UI changes, check desktop and a coarse-pointer (mobile) viewport in a browser, or say plainly that you could not.
 
 ## Rules
 
