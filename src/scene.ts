@@ -5,6 +5,7 @@ import { landscape, vegetation } from "./landscape";
 import { CLOCK_TOWER, clockTower, isMosque, LANDMARK_TEXT, mosqueDetails } from "./landmarks";
 import { LANDMARK_BUILDING_TEXT, landmarkBuilding } from "./landmark-buildings";
 import { squareFurniture } from "./square-furniture";
+import { marketDetails } from "./market";
 import { boats, streets, traffic } from "./mobility";
 import { bounds, gridConvergence } from "./geography";
 import type { Building } from "./geography";
@@ -77,7 +78,12 @@ export async function createCity(
     build = architecture(v.buildings, land.height, { roads: v.roads, water: v.water, bounds: v.bounds }),
     trees = vegetation(v, land.height);
   // Landmark detail rides on the Buildings layer; added after the existing building draws.
-  build.group.add(mosqueDetails(v.buildings, land.height), clockTower(land.height), squareFurniture(land.height, v.roads));
+  build.group.add(
+    mosqueDetails(v.buildings, land.height),
+    clockTower(land.height),
+    squareFurniture(land.height, v.roads),
+    marketDetails(v.buildings, v.roads, land.height),
+  );
   const roads = streets(v.roads, land.height, v.water, v.bounds, v.buildings),
     cars = traffic(v.roads, land.height),
     fleet = boats(v);
@@ -365,10 +371,13 @@ export async function createCity(
         item.source + " · " + item.id,
         item.height.toFixed(1) + " m · " + provenance + " height",
         "Procedural roof and facade",
-        ...(build.zones.has(item.id) ? [ZONE_TEXT[build.zones.get(item.id)!]] : []),
+        ...(build.zones.has(item.id) && !landmarkBuilding(item) ? [ZONE_TEXT[build.zones.get(item.id)!]] : []),
         ...(mosque ? [LANDMARK_TEXT.mosqueDetail] : []),
         ...(landmarkBuilding(item) ? [LANDMARK_BUILDING_TEXT.artDirection] : []),
         ...(landmarkBuilding(item)?.glass ? [LANDMARK_BUILDING_TEXT.shoppingCentre] : []),
+        ...(item.id.split("/")[0] === "w1378080523" ? [LANDMARK_BUILDING_TEXT.domedMosque] : []),
+        ...(landmarkBuilding(item)?.detail === "hall" ? [LANDMARK_BUILDING_TEXT.marketHall] : []),
+        ...(landmarkBuilding(item)?.detail === "mural" ? [LANDMARK_BUILDING_TEXT.muralWall] : []),
       ],
     });
   };

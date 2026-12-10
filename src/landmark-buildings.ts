@@ -9,6 +9,9 @@ import type { Building } from "./geography";
 export const LANDMARK_BUILDING_TEXT = {
   artDirection: "Facade and roof colours: estimated art direction from owner-supplied reference photographs, not mapped",
   shoppingCentre: "Shopping centre (glass-clad wall and concrete frame top: estimated detail)",
+  domedMosque: "Salmon-pink walls, brick drum and grey lead dome: estimated look from owner-supplied reference photographs, not mapped",
+  marketHall: "Covered market (Kapalı Çarşı): low hall with barrel-vault roof, estimated look, not mapped",
+  muralWall: "Blank gable wall with a generic abstract mural panel (no text): estimated detail",
 };
 
 export type LandmarkBuilding = {
@@ -23,6 +26,10 @@ export type LandmarkBuilding = {
   sign?: string;
   /** Teal-green glass-clad long walls with a white concrete V-frame along the roof edge (the shopping centre). */
   glass?: string;
+  /** Apply `ground` (shopfront) to every edge that faces a mapped lane, not only edges on commercial streets. */
+  lane?: boolean;
+  /** Extra instanced detail added by market.ts (eaves, oriels, awnings, mural panel, market-hall vaults). */
+  detail?: "house" | "oriel" | "mural" | "hall";
 };
 
 const cream = "#e9dcc0",
@@ -33,7 +40,63 @@ const cream = "#e9dcc0",
 const strip: LandmarkBuilding = { wall: ochre, roof: "hip", roofColor: tile, style: 8, ground: 11, sign: "#a8402f" };
 const apartments: LandmarkBuilding = { wall: cream, roof: "hip", roofColor: tileDark, style: 6, ground: 11, sign: "#6f7d86" };
 
+// Old market lanes (Balık Pazarı Camii / Şht. İdris Büyükdönmez Cd. / Avukat Özgür Aksoy Cd.): ids chosen by footprint
+// size, mapped height class and distance to the lanes (scripts/market_context.py), not matched to a specific photograph.
+// Traditional two-storey timber-frame-style houses: ochre / tan plaster, dark brown frames, deep eaves, stone plinth.
+const house: LandmarkBuilding = {
+  wall: "#d8b27a", roof: "hip", roofColor: "#a8553d", style: 12, ground: 12, lane: true, detail: "house",
+};
+// Four-to-five-storey blocks with timber-clad oriel / balcony bays over shop ground floors.
+const oriel: LandmarkBuilding = {
+  wall: "#efe6d2", roof: "hip", roofColor: "#8a5a45", style: 13, ground: 11, sign: "#4d6b8a", lane: true, detail: "oriel",
+};
+const lane = (b: LandmarkBuilding): LandmarkBuilding => ({ ...b, lane: true });
+const MARKET_BUILDINGS: Record<string, LandmarkBuilding> = {
+  // Houses: near the mosque and along both lanes.
+  w1378080580: house,
+  w1378080576: { ...house, wall: "#cfa874" },
+  w1378080585: { ...house, wall: "#dcbf8e", roofColor: "#9c4a33" },
+  w1378080349: { ...house, wall: "#cfa874", roofColor: "#9c4a33" },
+  w1378080819: house,
+  w1378080844: { ...house, wall: "#dcbf8e" },
+  w1378080217: { ...house, wall: "#d2a86a" },
+  w1378080262: { ...house, wall: "#cfa874" },
+  w1378080733: { ...house, wall: "#dcbf8e", roofColor: "#9c4a33" },
+  // Oriel blocks.
+  w1378080444: oriel,
+  w1378080504: { ...oriel, wall: "#e6d9bf", roof: "flat", sign: "#a8402f" },
+  w1378080735: { ...oriel, wall: "#f2efe6", sign: "#2f6b8a" },
+  w1378080761: { ...oriel, wall: "#e9dcc0", sign: "#5b7a52" },
+  w1378080728: { ...oriel, wall: "#dccfb4", roof: "flat", sign: "#8a5a45" },
+  w1378080351: { ...oriel, wall: "#f2efe6", sign: "#a8402f" },
+  w1378080320: { ...oriel, wall: "#e6d9bf", sign: "#4d6b8a" },
+  w1378080239: { ...oriel, wall: "#f2efe6", roof: "flat", sign: "#6f7d86" },
+  w1378080195: { ...oriel, wall: "#e9dcc0", sign: "#2f6b8a" },
+  w1378080178: { ...oriel, wall: "#dccfb4", sign: "#a8402f" },
+  w1378080867: { ...oriel, wall: "#f2efe6", roof: "flat", sign: "#5b7a52" },
+  w1378080459: { ...oriel, wall: "#e6d9bf", sign: "#4d6b8a" },
+  w1378080123: { ...oriel, wall: "#e9dcc0", sign: "#8a5a45" },
+  // Cream / pink-grey apartment blocks with balcony rows.
+  w1378080480: { wall: "#e0b8aa", roof: "hip", roofColor: "#8c8a85", style: 8, ground: 11, sign: "#6f7d86", lane: true },
+  w1378080539: lane(apartments),
+  w1378080418: lane({ ...apartments, wall: "#ecdcc4" }),
+  w1378080345: lane(apartments),
+  w1378080160: lane({ ...apartments, wall: "#ecdcc4" }),
+  // Terracotta-pink / grey five-storey blocks beside the domed building.
+  w1378080782: { wall: "#d29a86", roof: "flat", style: 0, ground: 11, sign: "#6f7d86", lane: true, detail: "oriel" },
+  w1378080998: { wall: "#bfb8ae", roof: "flat", style: 4, ground: 11, sign: "#a8402f", lane: true, detail: "oriel" },
+  // Pink-salmon neighbour with a pale cornice (civic / religious looking building in the owner photographs).
+  w1378080582: { wall: "#dba79a", roof: "gable", roofColor: "#8c8a85", style: 5, ground: 11, lane: true },
+  // Big blank gable wall with a generic abstract mural panel (no text).
+  w1378080531: { wall: "#d8c9a8", roof: "gable", roofColor: "#8a5a45", style: 10, ground: 11, sign: "#6f7d86", lane: true, detail: "mural" },
+  // Balık Pazarı Camii: salmon-pink walls, terracotta tile roof; the brick drum and lead dome are in landmarks.ts.
+  w1378080523: { wall: "#dba08c", roof: "hip", roofColor: "#b4573a", style: 3 },
+  // Kapalı Çarşı: low long hall with a flat roof carrying barrel vaults (market.ts).
+  w1378077445: { wall: "#dcd0b4", roof: "flat", roofColor: "#8f8c85", style: 8, ground: 11, sign: "#4a6f8a", lane: true, detail: "hall" },
+};
+
 export const LANDMARK_BUILDINGS: Record<string, LandmarkBuilding> = {
+  ...MARKET_BUILDINGS,
   // Shopping centre north of the tower (OSM name only; shown as a generic "shopping centre").
   w1378079330: { wall: cream, roof: "flat", style: 7, ground: 11, sign: "#8d948f", glass: "#3b8a82" },
   // Dense small strip west of the tower: ochre / cream two-three storey old buildings, terracotta hips, red awnings.

@@ -41,7 +41,7 @@ Consequences: every push to `main` publishes immediately, including any change t
 - Orthographic miniature with orbit, pan, zoom (damping, pan clamped to the study area, keyboard panning), home, zoom and "north" buttons, mobile control drawer, locator mini-map.
 - Terrain mesh from the 25 m DEM, clipped to the skewed study outline, with a cut-section base (strata walls, teal under the sea).
 - Sea polygon from the OSM coastline with a custom shader (noise swell, glints, shore tint from a blurred mask, day/night tint).
-- 1,808 extruded buildings with flat, hip, gable or shed roofs, a six-style facade atlas, pastel-extended wall colours, night window glow, rooftop props (chimneys, tanks, solar heaters) when zoomed in; click-to-inspect card (source, id, height and provenance).
+- 1,808 extruded buildings with flat, hip, gable or shed roofs, a 12-style facade atlas, pastel-extended wall colours, night window glow, rooftop props (chimneys, tanks, solar heaters) when zoomed in; click-to-inspect card (source, id, height and provenance).
 - Road ribbons draped on terrain (class colours, shoulders, dashed centre lines); parks, grass, pedestrian zone and pier draped; procedural trees in green areas.
 - Up to 100 instanced cars, up to 12 boats, animated water.
 - Real solar model for today's date (azimuth, elevation, colour grading, sky, ambient, hand-tuned night). Time slider in 15-min steps, Türkiye time, starts at 14:00; day-cycle button (24 h in about 72 s).
@@ -64,7 +64,7 @@ Severity: **H** visible or accuracy defect with a clear fix, **M** quality or ri
 - **G6 (M) Tiny and clipped footprints render as full buildings:** 27 OSM footprints < 10 m², 10 < 4 m² (sheds, clipping slivers such as `r18998059`).
 - **G7 (L) Sea level is a constant 0.32 m** above the datum; the sea polygon has 38 vertices.
 - **G8 (L) Floor-height inconsistency:** pipeline fallback 3.1 m/floor, mapped floors 3.0 m/floor, facade `round(h / 3.1)`.
-- **G9 (L) Landmarks not modelled:** 5 tagged mosques, school(s), Kapalı Çarşı, the mall and the pier are plain boxes.
+- **G9 (L) Landmarks partly modelled:** the 5 tagged mosques (dome/minaret detail), the clock tower, the shopping centre (art override, glass/V-frame) and the pier have procedural detail; school(s) and Kapalı Çarşı are still plain boxes.
 
 ### Simulation and rendering bugs *(code)*
 

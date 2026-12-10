@@ -36,6 +36,7 @@ const MOSQUES = [
   "w1378078003",
   "w1378080523", // Balık Pazarı Yeni Cami
 ];
+const BALIK_PAZARI = "w1378080523";
 export const isMosque = (b: Building) => MOSQUES.includes(b.id.split("/")[0]);
 
 // Estimated palettes (appearance only). Dome material, drum/wall tint and minaret cap colour vary per mosque.
@@ -121,11 +122,18 @@ export function mosqueDetails(items: Building[], height: Height) {
     // Central dome on a short drum, sized from the footprint and kept inside its narrow side (estimated).
     // idx (position in MOSQUES) picks dome material (idx % 3) and shaft style (idx % 2): six distinct pairs.
     const r = Math.min(6.5, Math.max(2.2, Math.sqrt(area) * (0.17 + rand() * 0.07)), Math.max(2.2, hv * 0.85)),
-      drum = r * (0.3 + rand() * 0.4),
-      domeHex = DOMES[(idx < 0 ? 0 : idx) % 3],
-      wallHex = pick(WALLS),
+      balik = item.id.split("/")[0] === BALIK_PAZARI,
+      // Balık Pazarı Camii (estimated look from owner-supplied reference photographs, appearance only): taller brick-red
+      // octagonal drum under a grey lead dome. The seeded draws still happen so its other values stay as before; the
+      // other five mosques keep their drum / dome looks.
+      drum0 = r * (0.3 + rand() * 0.4),
+      domeHex = balik ? "#8d979c" : DOMES[(idx < 0 ? 0 : idx) % 3],
+      wallHex0 = pick(WALLS),
       domeH = r * (0.8 + rand() * 0.25),
-      octDrum = rand() < 0.4;
+      octDrum0 = rand() < 0.4,
+      drum = balik ? Math.max(2.6, r * 0.75) : drum0,
+      wallHex = balik ? "#a8553f" : wallHex0,
+      octDrum = balik || octDrum0;
     put(octDrum ? parts.oct : parts.cyl, cx, roofY - 0.6 + (drum + 0.6) / 2, cz, r * 1.02, drum + 0.6, r * 1.02, wallHex, yaw);
     put(parts.dome, cx, roofY + drum, cz, r, domeH, r, domeHex);
     put(parts.cone, cx, roofY + drum + domeH + 0.6, cz, 0.22, 1.5, 0.22, "#c9a85a");

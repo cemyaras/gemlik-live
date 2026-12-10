@@ -2,6 +2,7 @@ import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Area, Building, Road, Vectors, Point, Height } from "./geography";
 import { Triangles, bounds, contains, hash, random } from "./geography";
+import { isMarketLane } from "./market";
 
 // Promenade street furniture templates (estimated look from owner-supplied reference photographs): each is one merged
 // vertex-coloured geometry drawn as one InstancedMesh. Local frame: +z = front, origin on the ground.
@@ -218,6 +219,7 @@ export function streets(
       return [x / (l * m), z / (l * m)] as Point;
     });
     const walk = pedestrian && walkway.has(r.kind),
+      cobbled = isMarketLane(r), // dark grey setts tone on the old market lanes (estimated, market.ts)
       promenade =
         walk &&
         r.kind !== "cycleway" &&
@@ -289,7 +291,7 @@ export function streets(
             ? "#e4d8c1"
             : pedestrian
               ? "#d6c6ab"
-              : (asphalt[r.kind] ?? "#a4a29a"),
+              : (cobbled ? "#7c7b78" : asphalt[r.kind]) ?? "#a4a29a",
       ),
       shoulder = new T.Color("#c7bfac"),
       curb = new T.Color(promenade ? "#bdb6a6" : "#bcb6a6"),

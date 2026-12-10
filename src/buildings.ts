@@ -8,8 +8,11 @@ import { landmarkBuilding } from "./landmark-buildings";
 // Every tile has two openings split at u = .44 (the night-window cell rule in the shader below) and plain wall at its
 // edges, so tiles of different styles meet without visible seams. All procedural, nothing mapped.
 // Styles 0-5 are the original set; 6 continuous balcony rows with railings, 7 ribbon windows, 8 small punched windows,
-// 9 shuttered windows with flower boxes, 10 blank party (side) wall, 11 commercial (wide windows, shopfront + sign band).
-const STYLES = 12;
+// 9 shuttered windows with flower boxes, 10 blank party (side) wall, 11 commercial (wide windows, shopfront + sign band),
+// 12 traditional timber-frame house (tall dark-brown framed windows, stone plinth + big dark ground windows),
+// 13 timber-clad oriel / balcony block (wood-clad continuous bay band; ground floor = shopfront). 12 and 13 are used
+// only by the market-lane art direction (landmark-buildings.ts). Lit encoding floors * 16 + style needs style < 16.
+const STYLES = 14;
 const BLANK = 10;
 const SHOP = 11;
 function facadeAtlas(night = false) {
@@ -28,9 +31,9 @@ function facadeAtlas(night = false) {
         c.fillRect(ox + x, oy + y, w, h);
       };
       // Window: dark frame, glass, light reflection, sill. Night: warm emissive glass only.
-      const pane = (x: number, y: number, w: number, h: number, glass = "#708c8e") => {
+      const pane = (x: number, y: number, w: number, h: number, glass = "#708c8e", frame = "#656e69") => {
         if (night) return box("#ffc26e", x, y, w, h);
-        box("#656e69", x - 3, y - 3, w + 6, h + 6);
+        box(frame, x - 3, y - 3, w + 6, h + 6);
         box(glass, x, y, w, h);
         box("#8fa5a4", x + 2, y + 1, Math.max(3, w * 0.36), h - 2);
         box("#b3b8ac", x - 3, y - 3, w + 6, 4);
@@ -49,10 +52,15 @@ function facadeAtlas(night = false) {
           else if (s === 8) (pane(26, 46, 18, 26), pane(72, 46, 18, 26));
           else if (s === 9) (pane(27, 30, 20, 50), pane(75, 30, 20, 50));
           else if (s === SHOP) (pane(10, 30, 42, 56), pane(64, 30, 52, 56));
+          else if (s === 12) (pane(22, 24, 24, 64), pane(72, 24, 24, 64));
+          else if (s === 13) (pane(20, 28, 30, 58), pane(66, 28, 50, 58));
         } else if (s === 0 || s === 3 || s === 6) {
           pane(10, 48, 44, 48);
           pane(60, 48, 58, 48);
-        } else if (s === 2 || s === 4 || s === 7) {
+        } else if (s === 12) {
+          pane(8, 30, 48, 62);
+          pane(66, 30, 50, 62);
+        } else if (s === 2 || s === 4 || s === 7 || s === 13) {
           pane(10, 42, 44, 54);
           pane(60, 42, 58, 54);
         } else if (s === SHOP) {
@@ -146,6 +154,27 @@ function facadeAtlas(night = false) {
             box("#7a4b34", x, 84, 20, 6);
             for (let i = 0; i < 20; i += 5) box("#5d8a4a", x + i, 80, 4, 5);
           }
+        } else if (s === 12) {
+          // traditional timber-frame house (estimated): plain plaster, tall dark-brown framed windows, eave shadow band
+          box("#f1e8d4", 0, 0, 128, 128);
+          box("#cdbd9d", 0, 0, 128, 8);
+          pane(22, 24, 24, 64, "#667c7d", "#4a3426");
+          pane(72, 24, 24, 64, "#667c7d", "#4a3426");
+          box("#4a3426", 33, 24, 2, 64);
+          box("#4a3426", 83, 24, 2, 64);
+          box("#4a3426", 22, 52, 24, 2);
+          box("#4a3426", 72, 52, 24, 2);
+          box("#b49c78", 19, 91, 30, 4);
+          box("#b49c78", 69, 91, 30, 4);
+        } else if (s === 13) {
+          // timber-clad oriel / balcony band (estimated): wood slats across the whole bay under the window row
+          pane(20, 28, 30, 56);
+          pane(66, 28, 50, 56, "#7a9395");
+          box("#ece4d2", 0, 0, 128, 4);
+          box("#a9805a", 0, 88, 128, 20);
+          for (let x = 2; x < 128; x += 6) box("#8a6240", x, 88, 1, 20);
+          box("#6f4e34", 0, 86, 128, 3);
+          box("#6f4e34", 0, 108, 128, 3);
         } else if (s === BLANK) {
           // party wall: plain render with a faint slab line
           box("#e8dfca", 0, 0, 128, 128);
@@ -172,6 +201,17 @@ function facadeAtlas(night = false) {
         for (let x = 0; x < 128; x += 8) box(x % 16 ? b : a, x, 38, 8, 4);
         box("#8d8878", 0, 11, 128, 3);
       };
+      if (s === 12) {
+        // stone / red-brown plinth, two big dark-framed windows (estimated)
+        box("#f1e8d4", 0, 0, 128, 128);
+        box("#cdbd9d", 0, 0, 128, 6);
+        pane(8, 30, 48, 62, "#3b3f40", "#4a3426");
+        pane(66, 30, 50, 62, "#3b3f40", "#4a3426");
+        box("#4a3426", 31, 30, 2, 62);
+        box("#4a3426", 90, 30, 2, 62);
+        box("#c99a8a", 0, 104, 128, 24);
+        continue;
+      }
       box("#e9e2d0", 0, 100, 128, 28);
       if (s === 0 || s === 3 || s === 6) {
         pane(10, 48, 44, 48);
@@ -180,7 +220,7 @@ function facadeAtlas(night = false) {
         else if (s === 3) awning("#3f7f6a", "#f1ede2");
         else awning("#2f6f8f", "#f1ede2");
         box("#bdb6a4", 0, 104, 128, 24);
-      } else if (s === SHOP) {
+      } else if (s === SHOP || s === 13) {
         // shopfront: sign band with lettering blocks, large glass, stall board
         box("#9b3b32", 0, 8, 128, 26);
         box("#f1ead6", 10, 15, 44, 9);
@@ -290,6 +330,11 @@ export function architecture(items: Building[], height: Height, context?: Contex
       (context?.roads ?? [])
         .filter((r) => COMMERCIAL_ROADS.has(r.kind))
         .flatMap((r) => r.path.slice(1).map((p, i): [Point, Point] => [r.path[i], p])),
+    ),
+    // Every mapped road (landmark-buildings.ts `lane`: shopfront / ground style on edges that face a lane, not only on
+    // commercial streets).
+    anyRoads = segmentGrid(
+      (context?.roads ?? []).flatMap((r) => r.path.slice(1).map((p, i): [Point, Point] => [r.path[i], p])),
     );
   // Neighbour index: footprint boxes in a coarse grid (outer ring only), used for typology and party-wall detection.
   type Info = { item: Building; box: readonly [number, number, number, number]; area: number };
@@ -810,7 +855,9 @@ export function architecture(items: Building[], height: Height, context?: Contex
             mz = (a[1] + b[1]) / 2,
             nx = (outward * (b[1] - a[1])) / len,
             nz = (outward * (a[0] - b[0])) / len;
-          if (sharedWith(a, b, item.id) >= h - 3) (edgeStyle = BLANK), stats.edges.blank++;
+          const shared = sharedWith(a, b, item.id);
+          const edgeBase = Math.min(base, height(...a), height(...b)); // lowest ground along this edge
+          if (shared > 0 && shared >= h - 3) (edgeStyle = BLANK), stats.edges.blank++;
           else if (art?.glass && len > 18) {
             // Shopping centre: long street-facing walls are glass-clad (ribbon windows) under a concrete V-frame top.
             (edgeStyle = 7), (wallTint = new T.Color(art.glass)), stats.edges.own++;
@@ -833,11 +880,11 @@ export function architecture(items: Building[], height: Height, context?: Contex
             temp.rotation.set(0, yaw, 0);
             temp.updateMatrix();
             furnishings.push({ matrix: temp.matrix.clone(), color: new T.Color("#f1efe8") });
-          } else if (art?.ground !== undefined && len > 3 && shopRoads(mx, mz, 16) < 14) {
+          } else if (art?.ground !== undefined && len > 3 && (shopRoads(mx, mz, 16) < 14 || (art.lane && anyRoads(mx, mz, 10) < 7))) {
             (edgeStyle = art.ground), stats.edges.shop++;
             if (art.sign) {
               // Blank generic sign band above the ground floor (no text, rule 8).
-              temp.position.set(mx + nx * 0.15, base + 3.35, mz + nz * 0.15);
+              temp.position.set(mx + nx * 0.15, edgeBase + 3.35, mz + nz * 0.15);
               temp.scale.set(len * 0.9, 0.7, 0.25);
               temp.rotation.set(0, -Math.atan2(b[1] - a[1], b[0] - a[0]), 0);
               temp.updateMatrix();
@@ -861,7 +908,7 @@ export function architecture(items: Building[], height: Height, context?: Contex
               for (let k = 0; k < n; k++) {
                 const t = 0.15 + 0.7 * fr(),
                   fl = 1 + Math.floor(fr() * (floors - 1));
-                temp.position.set(a[0] + (b[0] - a[0]) * t + nx * 0.2, base + fl * 3.1 + 0.9, a[1] + (b[1] - a[1]) * t + nz * 0.2);
+                temp.position.set(a[0] + (b[0] - a[0]) * t + nx * 0.2, edgeBase + fl * 3.1 + 0.9, a[1] + (b[1] - a[1]) * t + nz * 0.2);
                 temp.scale.set(0.7, 0.5, 0.4);
                 temp.rotation.set(0, -Math.atan2(b[1] - a[1], b[0] - a[0]), 0);
                 temp.updateMatrix();

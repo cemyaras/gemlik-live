@@ -457,8 +457,18 @@ async function runCloseup(page, ctx) {
     ["square-quay-north", [-45, -112], 9],
     ["square-iskele", [-14, -92], 11],
   ];
-  if (process.argv.includes("--square")) views.splice(0, views.length, ...square);
-  else views.push(...square);
+  // Balık Pazarı / old market lanes views (estimated detail). `--market` runs only these.
+  const market = [
+    ["market-mosque", [-108, -364], 10],
+    ["market-south-plaza", [-108, -350], 8],
+    ["market-north-plaza", [-109, -389], 8],
+    ["market-lane-corner", [-128, -340], 8],
+    ["market-mural", centre(vec.buildings, "w1378080531"), 9],
+    ["market-hall", centre(vec.buildings, "w1378077445"), 14],
+  ];
+  if (process.argv.includes("--market")) views.splice(0, views.length, ...market);
+  else if (process.argv.includes("--square")) views.splice(0, views.length, ...square);
+  else views.push(...square, ...market);
   await withControls(page, async () => {
     if ((await page.locator("#cycle").getAttribute("aria-pressed")) === "true") await page.locator("#cycle").click();
     await setHour(page, 14);
