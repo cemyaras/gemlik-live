@@ -10,7 +10,7 @@ export const LANDMARK_BUILDING_TEXT = {
   artDirection: "Facade and roof colours: estimated art direction from owner-supplied reference photographs, not mapped",
   shoppingCentre: "Shopping centre (glass-clad wall and concrete frame top: estimated detail)",
   domedMosque: "Salmon-pink walls, brick drum and grey lead dome: estimated look from owner-supplied reference photographs, not mapped",
-  marketHall: "Covered market (Kapalı Çarşı): low hall with barrel-vault roof, estimated look, not mapped",
+  marketHall: "Covered market (Kapalı Çarşı): footprint mapped, identified by its OSM name; barrel-vault roof and ribs are estimated detail",
   muralWall: "Blank gable wall with a generic abstract mural panel (no text): estimated detail",
 };
 
@@ -91,7 +91,7 @@ const MARKET_BUILDINGS: Record<string, LandmarkBuilding> = {
   w1378080531: { wall: "#d8c9a8", roof: "gable", roofColor: "#8a5a45", style: 10, ground: 11, sign: "#6f7d86", lane: true, detail: "mural" },
   // Balık Pazarı Camii: salmon-pink walls, terracotta tile roof; the brick drum and lead dome are in landmarks.ts.
   w1378080523: { wall: "#dba08c", roof: "hip", roofColor: "#b4573a", style: 3 },
-  // Kapalı Çarşı: low long hall with a flat roof carrying barrel vaults (market.ts).
+  // Kapalı Çarşı (OSM name on w1378077445): mapped footprint; flat roof with estimated barrel-vault ribs (market.ts).
   w1378077445: { wall: "#dcd0b4", roof: "flat", roofColor: "#8f8c85", style: 8, ground: 11, sign: "#4a6f8a", lane: true, detail: "hall" },
 };
 
