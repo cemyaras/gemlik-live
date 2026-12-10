@@ -207,36 +207,48 @@ export function marketDetails(buildings: Building[], roads: Road[], height: Heig
   // trunk, angled limbs and a crown of flattened leaf blobs.
   const plane = (x: number, z: number, s = 1.6) => {
     if (!keep(ok(x, z, 0, 1.4 * s, 1.4 * s, 0.4))) return;
-    cyl(x, z, 0, 0, 0, 0.95 * s, 6.6 * s, "#8a8272");
+    // Thick, short trunk (about 3 m x s) with a wide spreading crown.
+    cyl(x, z, 0, 0, 0, 1.25 * s, 3.4 * s, "#8a8272");
     const phase = rs() * Math.PI * 2,
       greens = ["#7c9c4a", "#8fae55", "#6b8f43", "#9bb45e"];
     for (let k = 0; k < 6; k++) {
       const yaw = phase + (k / 6) * Math.PI * 2 + rs() * 0.4,
-        a = 0.55 + rs() * 0.4,
-        len = (3.4 + rs() * 1.6) * s,
+        a = 0.85 + rs() * 0.4,
+        len = (3.0 + rs() * 1.4) * s,
         sa = Math.sin(a),
         ca = Math.cos(a);
-      put(cyls, x, z, yaw, (sa * len) / 2, 6.2 * s + (ca * len) / 2, 0, 0.26 * s, len, 0.26 * s, "#7d7566", -a);
-      put(spheres, x, z, yaw, sa * len * 1.05, 6.2 * s + ca * len + 0.9 * s, 0, 4.4 * s, 2.6 * s, 4.4 * s, greens[Math.floor(rs() * 4)]);
+      put(cyls, x, z, yaw, (sa * len) / 2, 3.1 * s + (ca * len) / 2, 0, 0.34 * s, len, 0.34 * s, "#7d7566", -a);
+      put(spheres, x, z, yaw, sa * len * 1.05, 3.1 * s + ca * len + 0.9 * s, 0, 5.0 * s, 2.8 * s, 5.0 * s, greens[Math.floor(rs() * 4)]);
     }
-    put(spheres, x, z, 0, 0, 9.6 * s, 0, 5.2 * s, 2.8 * s, 5.2 * s, greens[0]);
+    put(spheres, x, z, 0, 0, 5.6 * s, 0, 6.0 * s, 3.0 * s, 6.0 * s, greens[0]);
   };
   const smallTree = (x: number, z: number) => {
     if (!keep(ok(x, z, 0, 1.2, 1.2, 0.3))) return;
-    cyl(x, z, 0, 0, 0, 0.3, 2.6, "#6b5a45");
-    ball(x, z, 0, 3.4, 0, 2.6, 2.2, "#6f9446");
+    cyl(x, z, 0, 0, 0, 0.36, 1.8, "#6b5a45");
+    ball(x, z, 0, 2.7, 0, 3.0, 2.2, "#6f9446");
   };
   /** Wooden pergola cafe pavilion: posts, plank roof, cream canvas tarp on one half, wooden half-wall. */
   const pavilion = (x: number, z: number, yaw: number, w: number, d: number) => {
     if (!keep(ok(x, z, yaw, w, d, 0.4))) return;
-    gy = lowest(x, z, yaw, w, d);
+    // Roof / floor level = highest post ground; every post is set on its own terrain height and runs up to the roof.
     const px = w / 2 - 0.15,
-      pz = d / 2 - 0.15;
-    for (const a of [-1, 1]) for (const b of [-1, 1]) box(x, z, yaw, a * px, 0, b * pz, 0.2, 2.7, 0.2, "#4a3426");
+      pz = d / 2 - 0.15,
+      c = Math.cos(yaw),
+      s = Math.sin(yaw),
+      ground = (a: number, b: number) => height(x + a * c + b * s, z - a * s + b * c),
+      top = Math.max(...[-1, 1].flatMap((a) => [-1, 1].map((b) => ground(a * px, b * pz))));
+    for (const a of [-1, 1])
+      for (const b of [-1, 1]) {
+        gy = ground(a * px, b * pz) - 0.15; // sunk slightly so no gap shows on rough terrain
+        box(x, z, yaw, a * px, 0, b * pz, 0.2, top - gy + 2.7, 0.2, "#4a3426");
+      }
+    gy = top;
     box(x, z, yaw, 0, 2.7, 0, w, 0.18, d, "#6b4a35");
     for (let i = -1; i <= 1; i++) box(x, z, yaw, 0, 2.88, (i * d) / 3, w + 0.3, 0.1, 0.16, "#4a3426");
     box(x, z, yaw, -w / 4, 2.98, 0, w / 2 + 0.4, 0.06, d + 0.5, "#e8e0cc", 0, 0); // canvas tarp over one half
-    box(x, z, yaw, 0, 0, -pz, w - 0.2, 1.0, 0.12, "#7a5a3c"); // wooden half-wall at the back
+    const back = Math.min(ground(-px, -pz), ground(px, -pz)) - 0.15;
+    gy = back;
+    box(x, z, yaw, 0, 0, -pz, w - 0.2, top - back + 1.0, 0.12, "#7a5a3c"); // wooden half-wall at the back, reaching the ground
     gy = undefined;
     for (const [lx, lz] of [[-w / 4, -0.2], [w / 4, -0.2]] as const) table(x + Math.cos(yaw) * lx, z - Math.sin(yaw) * lx + lz * 0, yaw);
   };
@@ -396,10 +408,16 @@ export function marketDetails(buildings: Building[], roads: Road[], height: Heig
       if (art.detail === "house") {
         // Deep eaves with a dark fascia and a pale trim line on every edge (traditional timber-frame look).
         gy = eave;
-        box(mx, mz, yaw, 0, -0.1, 0.5, len + 1.1, 0.14, 1.1, "#5a4336");
-        box(mx, mz, yaw, 0, -0.34, 1.02, len + 1.1, 0.3, 0.1, "#6b4a35");
-        box(mx, mz, yaw, 0, -0.04, 1.03, len + 1.1, 0.06, 0.12, "#d8c7a0");
+        box(mx, mz, yaw, 0, -0.14, 0.85, len + 1.8, 0.2, 1.7, "#3e2b21");
+        box(mx, mz, yaw, 0, -0.55, 1.68, len + 1.8, 0.45, 0.14, "#2f2019");
+        box(mx, mz, yaw, 0, -0.02, 1.7, len + 1.8, 0.07, 0.16, "#e6d6ae");
         gy = undefined;
+        // Dark timber beam at the first-floor line (jettied upper floor over the ochre plaster).
+        if (floors >= 2) {
+          gy = eb;
+          box(mx, mz, yaw, 0, 3.0, 0.1, len + 0.3, 0.3, 0.2, "#3e2b21");
+          gy = undefined;
+        }
       }
       if (anyRoad(mx + nx * 2.5, mz + nz * 2.5) > 5.5) continue; // street-facing edges only
       if (art.detail === "mural") {
@@ -470,8 +488,9 @@ export function marketDetails(buildings: Building[], roads: Road[], height: Heig
     const pos: number[] = [],
       col: number[] = [],
       s = 0.95, // tile side (m)
-      cdark = new T.Color("#74777a"),
-      cred = new T.Color("#a66a54"),
+      cdark = new T.Color("#787a7a"),
+      cmid = new T.Color("#8a7c74"),
+      cred = new T.Color("#9a6a58"),
       c = new T.Color(),
       pr = random(hash("market:paving")),
       ca = Math.SQRT1_2;
@@ -493,7 +512,9 @@ export function marketDetails(buildings: Building[], roads: Road[], height: Heig
           const d = s * ca,
             corners: Point[] = [[cx, cz - d], [cx + d, cz], [cx, cz + d], [cx - d, cz]];
           if (!corners.every(([px, pz]) => ok(px, pz, 0, 0.1, 0.1, 0.15))) continue;
-          c.copy((i + j) % 2 === 0 ? cdark : cred).multiplyScalar(0.94 + pr() * 0.12);
+          // diagonal bands (one red per three) with a random mid tone mixed in: reads as a woven brick pattern, not a checkerboard
+          const band = (((i + 2 * j) % 3) + 3) % 3;
+          c.copy(band === 0 ? cred : pr() < 0.25 ? cmid : cdark).multiplyScalar(0.95 + pr() * 0.1);
           const v = corners.map(([px, pz]) => [px, height(px, pz) + 0.1, pz] as const);
           for (const k of [0, 2, 1, 0, 3, 2]) {
             pos.push(...v[k]);

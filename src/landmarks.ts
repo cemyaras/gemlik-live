@@ -131,10 +131,11 @@ export function mosqueDetails(items: Building[], height: Height) {
       wallHex0 = pick(WALLS),
       domeH = r * (0.8 + rand() * 0.25),
       octDrum0 = rand() < 0.4,
-      drum = balik ? Math.max(2.6, r * 0.75) : drum0,
-      wallHex = balik ? "#a8553f" : wallHex0,
-      octDrum = balik || octDrum0;
-    put(octDrum ? parts.oct : parts.cyl, cx, roofY - 0.6 + (drum + 0.6) / 2, cz, r * 1.02, drum + 0.6, r * 1.02, wallHex, yaw);
+      drum = balik ? Math.max(3.4, r * 0.95) : drum0,
+      wallHex = balik ? "#9c4630" : wallHex0,
+      octDrum = balik || octDrum0,
+      drumR = balik ? r * 1.14 : r * 1.02;
+    put(octDrum ? parts.oct : parts.cyl, cx, roofY - 0.6 + (drum + 0.6) / 2, cz, drumR, drum + 0.6, drumR, wallHex, yaw);
     put(parts.dome, cx, roofY + drum, cz, r, domeH, r, domeHex);
     put(parts.cone, cx, roofY + drum + domeH + 0.6, cz, 0.22, 1.5, 0.22, "#c9a85a");
     // Larger footprints: two half-domes at the ends of the long axis, or four small corner domes on squarer ones.
