@@ -6,6 +6,7 @@ import { CLOCK_TOWER, clockTower, isMosque, LANDMARK_TEXT, mosqueDetails } from 
 import { LANDMARK_BUILDING_TEXT, landmarkBuilding } from "./landmark-buildings";
 import { squareFurniture } from "./square-furniture";
 import { marketDetails } from "./market";
+import { waterfrontDetails } from "./waterfront";
 import { boats, streets, traffic } from "./mobility";
 import { bounds, gridConvergence } from "./geography";
 import type { Building } from "./geography";
@@ -83,6 +84,7 @@ export async function createCity(
     clockTower(land.height),
     squareFurniture(land.height, v.roads),
     marketDetails(v.buildings, v.roads, land.height),
+    waterfrontDetails(v.buildings, v.roads, v.areas, v.water, v.bounds, land.height),
   );
   const roads = streets(v.roads, land.height, v.water, v.bounds, v.buildings),
     cars = traffic(v.roads, land.height),
@@ -378,6 +380,8 @@ export async function createCity(
         ...(item.id.split("/")[0] === "w1378080523" ? [LANDMARK_BUILDING_TEXT.domedMosque] : []),
         ...(landmarkBuilding(item)?.detail === "hall" ? [LANDMARK_BUILDING_TEXT.marketHall] : []),
         ...(landmarkBuilding(item)?.detail === "mural" ? [LANDMARK_BUILDING_TEXT.muralWall] : []),
+        ...(landmarkBuilding(item)?.detail === "front" ? [LANDMARK_BUILDING_TEXT.waterfrontRow] : []),
+        ...(item.id.split("/")[0] === "84eeb7c3-4583-4bad-81ec-08a67e827835" ? [LANDMARK_BUILDING_TEXT.waterfrontCafe] : []),
       ],
     });
   };

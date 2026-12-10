@@ -466,9 +466,20 @@ async function runCloseup(page, ctx) {
     ["market-mural", centre(vec.buildings, "w1378080531"), 9],
     ["market-hall", centre(vec.buildings, "w1378077445"), 14],
   ];
-  if (process.argv.includes("--market")) views.splice(0, views.length, ...market);
+  // Waterfront pass (estimated detail): pier head / ferry, pier root, north quay, building row, south promenade.
+  const waterfront = [
+    ["waterfront-pier-head", [-218, -98], 10],
+    ["waterfront-pier-mid", [-150, -112], 9],
+    ["waterfront-pier-root", [-90, -125], 9],
+    ["waterfront-quay-north", [-150, -300], 9],
+    ["waterfront-quay-cafes", [-190, -430], 9],
+    ["waterfront-row", centre(vec.buildings, "w1378080861"), 8],
+    ["waterfront-south", [20, 150], 9],
+  ];
+  if (process.argv.includes("--waterfront")) views.splice(0, views.length, ...waterfront);
+  else if (process.argv.includes("--market")) views.splice(0, views.length, ...market);
   else if (process.argv.includes("--square")) views.splice(0, views.length, ...square);
-  else views.push(...square, ...market);
+  else views.push(...square, ...market, ...waterfront);
   await withControls(page, async () => {
     if ((await page.locator("#cycle").getAttribute("aria-pressed")) === "true") await page.locator("#cycle").click();
     await setHour(page, 14);

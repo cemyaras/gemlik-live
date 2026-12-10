@@ -1,3 +1,4 @@
+import { hash, random } from "./geography";
 import type { Building } from "./geography";
 
 // Hand art direction for the Saat Kulesi / İskele square buildings (docs/PROJECT_DECISIONS.md D2/D8). Footprints and
@@ -12,6 +13,8 @@ export const LANDMARK_BUILDING_TEXT = {
   domedMosque: "Salmon-pink walls, brick drum and grey lead dome: estimated look from owner-supplied reference photographs, not mapped",
   marketHall: "Covered market (Kapalı Çarşı): footprint mapped, identified by its OSM name; barrel-vault roof and ribs are estimated detail",
   muralWall: "Blank gable wall with a generic abstract mural panel (no text): estimated detail",
+  waterfrontRow: "Waterfront apartment row: wall colour, balconies, awnings, roof form and roof tanks are estimated art direction, not mapped",
+  waterfrontCafe: "Waterfront cafe (green-roofed pavilion): footprint mapped, use and look are estimated detail",
 };
 
 export type LandmarkBuilding = {
@@ -29,7 +32,7 @@ export type LandmarkBuilding = {
   /** Apply `ground` (shopfront) to every edge that faces a mapped lane, not only edges on commercial streets. */
   lane?: boolean;
   /** Extra instanced detail added by market.ts (eaves, oriels, awnings, mural panel, market-hall vaults). */
-  detail?: "house" | "oriel" | "mural" | "hall";
+  detail?: "house" | "oriel" | "mural" | "hall" | "front";
 };
 
 const cream = "#e9dcc0",
@@ -95,7 +98,48 @@ const MARKET_BUILDINGS: Record<string, LandmarkBuilding> = {
   w1378077445: { wall: "#dcd0b4", roof: "flat", roofColor: "#8f8c85", style: 8, ground: 11, sign: "#4a6f8a", lane: true, detail: "hall" },
 };
 
+// Waterfront strip (Atatürk Kordonu / Dr. Ziya Kaya Blv., the pier root and the south promenade): blocks within ~60 m
+// of the coast that face the sea across a quay road, picked by geometry with scripts/waterfront_context.py (ids,
+// heights and bearings only; no match with any photographed building is claimed). 4-6 storeys, cream / pale-yellow /
+// grey / pale-pink walls, a few darker blocks, balcony rows (style 6 mostly), cluttered shop ground floors with blank
+// sign bands, terracotta hips or flat terraces (tanks, dishes and balcony slabs / awnings come from waterfront.ts).
+const WATERFRONT_WALLS = ["#e9dcc0", "#ecdfa8", "#d8d4c8", "#e2c9b9", "#d3dada", "#efe6d2"];
+const WATERFRONT_DARK = ["#a39a8e", "#8f8a85", "#b09a86"];
+const WATERFRONT_SIGNS = ["#6f7d86", "#a8402f", "#4d6b8a", "#5b7a52", "#8a5a45", "#2f6b8a"];
+const waterfront = (id: string): LandmarkBuilding => {
+  const r = random(hash(id + ":waterfront")),
+    pick = <T>(l: T[]) => l[Math.floor(r() * l.length)];
+  const dark = r() < 0.17,
+    flat = r() < 0.45;
+  return {
+    wall: dark ? pick(WATERFRONT_DARK) : pick(WATERFRONT_WALLS),
+    roof: flat ? "flat" : "hip",
+    roofColor: r() < 0.7 ? tile : tileDark,
+    style: pick([6, 6, 6, 8, 0, 4, 6, 7]),
+    ground: 11,
+    sign: pick(WATERFRONT_SIGNS),
+    lane: true,
+    detail: "front",
+  };
+};
+const WATERFRONT_IDS = [
+  // Atatürk Kordonu Blvd. / Dr. Ziya Kaya Blv. row facing the quay promenade (north to south), then the pier-root block.
+  "w1378081187", "w1378081078", "w1378080831", "w1378080337", "w1378080095", "w1378080019", "w1378079946",
+  "w1378079734", "w1378079647", "w1217216679",
+  // South promenade row (beach end side of the study area).
+  "w1378077555", "w1378077462", "w1378077368", "w1378077220", "w1378077287", "w1378076986", "w1378076886",
+  "w1378076768", "w1378076641", "w1378076528", "w1378076069", "6013a014-62ad-474e-9397-dc089727fa35",
+];
+const WATERFRONT_BUILDINGS: Record<string, LandmarkBuilding> = Object.fromEntries(WATERFRONT_IDS.map((id) => [id, waterfront(id)]));
+// Low wide building at the south quay (unnamed in the data): estimated as a flat-roofed terminal / market hall look.
+WATERFRONT_BUILDINGS["w1217216669"] = { wall: "#d6d2c6", roof: "flat", roofColor: "#8f8c85", style: 7, ground: 11, sign: "#4d6b8a", lane: true };
+// The small building on the quay edge (7 m from the coast): a cafe pavilion with a green hip roof.
+WATERFRONT_BUILDINGS["84eeb7c3-4583-4bad-81ec-08a67e827835"] = {
+  wall: "#efe6d2", roof: "hip", roofColor: "#4f7a4a", style: 11, ground: 11, sign: "#5b7a52", lane: true,
+};
+
 export const LANDMARK_BUILDINGS: Record<string, LandmarkBuilding> = {
+  ...WATERFRONT_BUILDINGS,
   ...MARKET_BUILDINGS,
   // Shopping centre north of the tower (OSM name only; shown as a generic "shopping centre").
   w1378079330: { wall: cream, roof: "flat", style: 7, ground: 11, sign: "#8d948f", glass: "#3b8a82" },

@@ -16,7 +16,7 @@ const out = path.join(tmpdir(), `square-placement-${process.pid}.mjs`);
 await build({
   stdin: {
     contents:
-      'export { squareFurniture } from "./src/square-furniture"; export { marketDetails, marketStats } from "./src/market"; export { getHeight } from "./src/geography"; export { CLOCK_TOWER } from "./src/landmarks";',
+      'export { squareFurniture } from "./src/square-furniture"; export { marketDetails, marketStats } from "./src/market"; export { waterfrontDetails, waterfrontStats } from "./src/waterfront"; export { getHeight } from "./src/geography"; export { CLOCK_TOWER } from "./src/landmarks";',
     resolveDir: root,
     loader: "ts",
   },
@@ -26,7 +26,7 @@ await build({
   outfile: out,
   logLevel: "error",
 });
-const { squareFurniture, marketDetails, marketStats, getHeight, CLOCK_TOWER } = await import(pathToFileURL(out).href);
+const { squareFurniture, marketDetails, marketStats, waterfrontDetails, waterfrontStats, getHeight, CLOCK_TOWER } = await import(pathToFileURL(out).href);
 rmSync(out, { force: true });
 
 const v = JSON.parse(readFileSync(path.join(root, "public/data/vectors.json"), "utf8"));
@@ -35,7 +35,16 @@ const height = getHeight(t);
 // --market checks src/market.ts instead: free-standing props only (building-attached eaves/oriels/awnings/vaults are
 // intentionally on facades and skipped), plus the paving tile count and the props the generator itself rejected.
 const market = process.argv.includes("--market");
-const group = market ? marketDetails(v.buildings, v.roads, height) : squareFurniture(height, v.roads);
+// --waterfront checks src/waterfront.ts: the pier, mole rocks, moored ferry / boats and quay-edge rocks are flagged as
+// intended sea items (group.userData.seaOk) and are exempt from the sea test only; building / carriageway tests apply
+// to everything. Building-attached awnings, balcony slabs and roof tanks sit on facades / roofs: footprint overlap
+// with their own building is intended, so they are tested for carriageway and sea only (they come first in `limit`).
+const waterfront = process.argv.includes("--waterfront");
+const group = waterfront
+  ? waterfrontDetails(v.buildings, v.roads, v.areas, v.water, v.bounds, height)
+  : market
+    ? marketDetails(v.buildings, v.roads, height)
+    : squareFurniture(height, v.roads);
 
 const inRing = (x, z, ring) => {
   let c = false;
@@ -59,17 +68,20 @@ const wat = v.water.map((w) => ({ id: w.id, rings: w.rings, box: bb(w.rings) }))
 const carriage = v.roads.filter((r) => !["footway", "path", "pedestrian", "steps", "cycleway"].includes(r.kind));
 const hit = (list, x, z) => list.find((o) => x >= o.box[0] && x <= o.box[2] && z >= o.box[1] && z <= o.box[3] && inRing(x, z, o.rings[0]) && !o.rings.slice(1).some((h) => inRing(x, z, h)));
 
-const names = ["box", "cyl", "sphere", "cone", "pyramid"];
+const names = waterfront ? ["box", "cyl", "rock", "pyramid"] : ["box", "cyl", "sphere", "cone", "pyramid"];
 const viol = { building: new Map(), road: new Map(), sea: new Map() };
 const relief = [];
 const m = { e: null };
 let total = 0;
+const flagCount = [0, 0, 0];
 group.children.forEach((mesh, mi) => {
   if (!mesh.instanceMatrix) return; // paving decal mesh
   const e = mesh.instanceMatrix.array;
   const limit = market ? marketStats.free[mi] : mesh.count;
   for (let i = 0; i < limit; i++) {
     total++;
+    const flag = waterfront ? group.userData.seaOk[mi][i] : 0; // 1 = intended sea item, 2 = building-attached
+    flagCount[flag]++;
     const a = e.subarray(i * 16, i * 16 + 16);
     // Footprint corners (and centre) of the unit box in xz; row-major from column-major matrix.
     const pts = [[0, 0]];
@@ -80,11 +92,11 @@ group.children.forEach((mesh, mi) => {
     // Market spheres are tree crowns: they may overhang lanes/facades (the trunk cylinder is what is checked), so only sea is tested.
     const canopy = market && names[mi] === "sphere";
     const nearTower = Math.hypot(cx - CLOCK_TOWER.x, cz - CLOCK_TOWER.z) < 12;
-    for (const [x, z] of canopy ? [] : world) {
+    for (const [x, z] of canopy || flag === 2 ? [] : world) {
       const b = hit(bld, x, z);
       if (b) { viol.building.set(tag, b.id); break; }
     }
-    for (const [x, z] of world) {
+    for (const [x, z] of flag === 1 ? [] : world) {
       const w = hit(wat, x, z);
       if (w) { viol.sea.set(tag, w.id); break; }
     }
@@ -102,6 +114,12 @@ group.children.forEach((mesh, mi) => {
   }
 });
 console.log(`instances checked: ${total}`);
+if (waterfront) {
+  const tris = group.children.reduce((s, c) => s + (c.geometry.index ? c.geometry.index.count : c.geometry.attributes.position.count) / 3 * (c.instanceMatrix ? c.count : 1), 0);
+  console.log(`waterfront: placed ${waterfrontStats.placed}, rejected by generator ${waterfrontStats.rejected}, paving tiles ${waterfrontStats.tiles}, pier/mole items ${waterfrontStats.pier}`);
+  console.log(`  instances per mesh (box, cyl, rock, pyramid): ${group.children.filter((c) => c.instanceMatrix).map((c) => c.count).join(", ")}`);
+  console.log(`  intended sea items (sea test exempt): ${flagCount[1]}, building-attached (building test exempt): ${flagCount[2]}, draw calls: ${group.children.length}, triangles: ${Math.round(tris)}`);
+}
 if (market) console.log(`market: placed ${marketStats.placed}, rejected by generator ${marketStats.rejected}, paving tiles ${marketStats.tiles}`);
 for (const k of Object.keys(viol)) {
   console.log(`${k} violations: ${viol[k].size}`);
