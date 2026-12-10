@@ -1,6 +1,7 @@
 import * as T from "three";
 import { bounds, DETAIL_GLSL, hash, random, Triangles, triangulate } from "./geography";
 import type { Area, Building, Height, Point, Road } from "./geography";
+import { landmarkBuilding } from "./landmark-buildings";
 
 // Facade atlas: STYLES columns x 2 rows of 128 px tiles (one 3.5 m bay x one 3.1 m floor each). The canvas top row is
 // the upper-floor tile, the bottom row the ground-floor (shopfront / entrance) tile; WebGL v=0 is the canvas bottom.
@@ -566,6 +567,8 @@ export function architecture(items: Building[], height: Height, context?: Contex
       rand = random(hash(item.id));
     // Own stream so the roof/prop sequence above stays unchanged: most buildings keep ~half their windows lit.
     const lit = 0.22 + 0.74 * random(hash(item.id + ":lit"))();
+    // Art-direction override (estimated, landmark-buildings.ts): applied after the seeded draws below, no new streams.
+    const art = landmarkBuilding(item);
     const h = item.height,
       base = height(cx, cz);
     const floors = Math.max(1, Math.round(h / 3.1));
@@ -662,6 +665,7 @@ export function architecture(items: Building[], height: Height, context?: Contex
     else if (reach < half * 1.7 && r2 < 0.7) kind = "hip";
     else if (r3 < 0.18) kind = "hip";
     else kind = "gable";
+    if (art?.roof && !shape) kind = art.roof;
     const flat = kind === "flat";
     if (flat) roof.set(flatColors[Math.floor(r4 * flatColors.length)]);
     else if (!slate) roof.offsetHSL(0, 0, (r5 - 0.5) * 0.08);
@@ -670,10 +674,12 @@ export function architecture(items: Building[], height: Height, context?: Contex
       const mr = random(hash(item.id + ":roofmix"));
       if (mr() < (zone === "hillside" ? 0.2 : 0.32)) roof.set(mutedRoofs[Math.floor(mr() * mutedRoofs.length)]);
     }
+    if (art?.roofColor && !flat) roof.set(art.roofColor);
     // Facade style by floors and footprint (low old buildings vs tall apartment blocks); pastel walls more likely uphill.
     const pick = (opts: number[]) => opts[Math.floor(r6 * opts.length)];
     const style =
-      zone === "waterfront" && floors >= 3
+      art?.style ??
+      (zone === "waterfront" && floors >= 3
         ? pick([6, 6, 7, 0, 4, 6, 2, 5])
         : zone === "commercial"
           ? floors <= 2
@@ -689,7 +695,7 @@ export function architecture(items: Building[], height: Height, context?: Contex
                 ? area > 400
                   ? pick([2, 2, 0, 4, 7])
                   : pick([0, 3, 4, 5, 1, 0, 8, 6])
-                : pick([0, 4, 2, 0, 4, 3, 5, 6, 7]);
+                : pick([0, 4, 2, 0, 4, 3, 5, 6, 7]));
     stats.styles[style]++;
     const wr = random(hash(item.id + ":wall")),
       wallPick = wr(),
@@ -707,6 +713,7 @@ export function architecture(items: Building[], height: Height, context?: Contex
       );
     else if (zone === "commercial" && q1 < 0.5) tint = new T.Color(zoneColor(marketColors));
     else if (zone === "hillside" && q1 < 0.62) tint = new T.Color(zoneColor(hillColors));
+    if (art) tint = new T.Color(art.wall);
     // Window rhythm: bay width 3.0-4.5 m per building (seeded).
     const bayW = 3 + 1.5 * q3;
     const seaStyle = [6, 6, 7, 4, 0][Math.floor(q4 * 5)],
@@ -796,6 +803,7 @@ export function architecture(items: Building[], height: Height, context?: Contex
         // Per-edge facade style: blank party wall where a taller-or-similar neighbour shares the edge, shopfront edges
         // on commercial streets, seaward balcony rows on the waterfront, else the building's own style.
         let edgeStyle = style;
+        let wallTint = tint;
         const outer = ring === rings[0];
         if (outer && len > 2) {
           const mx = (a[0] + b[0]) / 2,
@@ -803,6 +811,39 @@ export function architecture(items: Building[], height: Height, context?: Contex
             nx = (outward * (b[1] - a[1])) / len,
             nz = (outward * (a[0] - b[0])) / len;
           if (sharedWith(a, b, item.id) >= h - 3) (edgeStyle = BLANK), stats.edges.blank++;
+          else if (art?.glass && len > 18) {
+            // Shopping centre: long street-facing walls are glass-clad (ribbon windows) under a concrete V-frame top.
+            (edgeStyle = 7), (wallTint = new T.Color(art.glass)), stats.edges.own++;
+            const yaw = -Math.atan2(b[1] - a[1], b[0] - a[0]),
+              n = Math.floor(len / 5.5);
+            for (let k = 0; k < n; k++) {
+              const t = (k + 0.5) / n;
+              temp.position.set(a[0] + (b[0] - a[0]) * t + nx * 0.3, eave, a[1] + (b[1] - a[1]) * t + nz * 0.3);
+              temp.scale.set(1, 1, 1);
+              temp.rotation.set(0, yaw, 0);
+              for (const s of [-1, 1]) {
+                local.position.set(s * 1.0, 2.0, 0);
+                local.rotation.set(0, 0, -s * 0.5);
+                local.scale.set(0.38, 4.3, 0.45);
+                furnishings.push({ matrix: compose(temp, local), color: new T.Color("#f1efe8") });
+              }
+            }
+            temp.position.set((a[0] + b[0]) / 2 + nx * 0.3, eave + 3.9, (a[1] + b[1]) / 2 + nz * 0.3);
+            temp.scale.set(len, 0.5, 0.55);
+            temp.rotation.set(0, yaw, 0);
+            temp.updateMatrix();
+            furnishings.push({ matrix: temp.matrix.clone(), color: new T.Color("#f1efe8") });
+          } else if (art?.ground !== undefined && len > 3 && shopRoads(mx, mz, 16) < 14) {
+            (edgeStyle = art.ground), stats.edges.shop++;
+            if (art.sign) {
+              // Blank generic sign band above the ground floor (no text, rule 8).
+              temp.position.set(mx + nx * 0.15, base + 3.35, mz + nz * 0.15);
+              temp.scale.set(len * 0.9, 0.7, 0.25);
+              temp.rotation.set(0, -Math.atan2(b[1] - a[1], b[0] - a[0]), 0);
+              temp.updateMatrix();
+              furnishings.push({ matrix: temp.matrix.clone(), color: new T.Color(art.sign) });
+            }
+          }
           else if (zone === "commercial" && len > 3 && shopRoads(mx, mz, 16) < 14) (edgeStyle = shopStyle), stats.edges.shop++;
           else if (
             zone === "waterfront" &&
@@ -836,8 +877,8 @@ export function architecture(items: Building[], height: Height, context?: Contex
           u0: Point = [0, (ya - base) / 3.1],
           u1: Point = [cols, (yb - base) / 3.1];
         // `lit` packs floors * 16 + style (integer part, floors for the under-eave shading) and the night occupancy.
-        chunk.walls.add(va, ea, eb, tint, [u0, [0, floors], [cols, floors]], floors * 16 + edgeStyle + lit);
-        chunk.walls.add(va, eb, vb, tint, [u0, [cols, floors], u1], floors * 16 + edgeStyle + lit);
+        chunk.walls.add(va, ea, eb, wallTint, [u0, [0, floors], [cols, floors]], floors * 16 + edgeStyle + lit);
+        chunk.walls.add(va, eb, vb, wallTint, [u0, [cols, floors], u1], floors * 16 + edgeStyle + lit);
         chunk.wallOwner.push(item, item);
         if (flat) {
           // Parapet lip around the terrace roof (zero-thickness, double-sided).

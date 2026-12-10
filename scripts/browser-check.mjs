@@ -448,6 +448,17 @@ async function runCloseup(page, ctx) {
     ["promenade", vec.roads.find((r) => r.id === "w1217216668/0").path.reduce((p, q, i, l) => (i === Math.floor(l.length / 2) ? q : p)), 12],
     ["promenade-wide", vec.roads.find((r) => r.id === "w1217216676/0").path.reduce((p, q, i, l) => (i === Math.floor(l.length / 2) ? q : p)), 5],
   ];
+  // Square art-direction views (estimated detail): tower, quay toward the pier, İskele minibus terminal. The camera
+  // orientation is fixed, so each view is a focus point + zoom. `--square` runs only these (keeps the run under 60 s).
+  const square = [
+    ["square-tower", [clockTower.x, clockTower.z], 16],
+    ["square-mall", [clockTower.x + 20, clockTower.z - 45], 7],
+    ["square-quay", [-48, -60], 9],
+    ["square-quay-north", [-45, -112], 9],
+    ["square-iskele", [-14, -92], 11],
+  ];
+  if (process.argv.includes("--square")) views.splice(0, views.length, ...square);
+  else views.push(...square);
   await withControls(page, async () => {
     if ((await page.locator("#cycle").getAttribute("aria-pressed")) === "true") await page.locator("#cycle").click();
     await setHour(page, 14);
