@@ -1,0 +1,7 @@
+name = "worker"
+description = "Handles simple, low-risk and mechanical coding tasks."
+model = "gpt-6.2-sol"
+developer_instructions = """
+Only Worker may change task status when directed by Orchestrator. No delegation.
+Follow the complete role instructions below the YAML header in .github/agents/worker.agent.md. Ignore Copilot metadata including model and tools. Follow AGENTS.md.
+"""

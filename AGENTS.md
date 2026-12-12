@@ -61,3 +61,25 @@ There is no test runner, linter or unit/e2e suite yet (only the `check:browser` 
 
 **Task management**
 18. `TASKS.md` holds task status; `ROADMAP.md` holds scope and acceptance. Mark a task DONE only with verification evidence recorded in its `TASKS.md` row. Change status only via `scripts/task.py set`.
+
+## Codex routing
+
+In Codex the primary session acts as Orchestrator. Follow the body of
+`.github/agents/orchestrator.agent.md` (skip Copilot YAML). Explicitly delegate
+implementation to the custom `worker` or `implementer` with fresh context.
+Named subagents follow their own role only. An isolated consultation launcher
+only dispatches its named role and relays the reply. Never nest coordinators.
+Reuse existing authorization within scope. Keep the approval gates in step 4.
+
+Use file paths and task IDs for context. Load `$gis-pipeline` for data work,
+`$threejs-rendering` for scene work and `$visual-validation` for UI/render checks.
+Project decisions and current TASKS evidence supersede historical skill notes.
+
+Never spawn Reviewer or Advisor in a writable session. Delegate only via
+`python3 -I scripts/codex_consult.py reviewer <round-dir> [<round-dir>] --scope "<intent and acceptance>"`
+or `python3 -I scripts/codex_consult.py advisor --scope "<question, options, constraints and paths>"`.
+The launcher checks review metadata and starts an isolated read-only parent.
+If unavailable, report INCOMPLETE. See `docs/CODEX.md` for setup and checks.
+
+For Codex review evidence include separate lines `HEAD: <full SHA>` and
+`UTC: <YYYY-MM-DDThh:mm:ssZ>`. Keep the same HEAD across both rounds.
