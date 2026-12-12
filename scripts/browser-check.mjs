@@ -4,6 +4,7 @@
 //   npm run check:browser -- [--scenario smoke|p1-1-shadows|baseline|closeup] [--out DIR] [--url URL]
 //                            [--preview] [--headed] [--profile desktop|mobile]
 //                            [--timeout SECONDS] [--comprehensive] [--expose-info] [--only renderinfo]
+//   --scenario closeup --roads --expose-info: capture a narrow residential street and a main street with native GPU Chrome.
 //
 // Global deadline: 60 s for the WHOLE run (incl. server start), started at process start.
 //   --timeout SECONDS (or env BROWSER_CHECK_TIMEOUT) changes it; values above 60 need --comprehensive.
@@ -47,6 +48,7 @@ const PROFILES = {
   mobile: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true },
 };
 const exposeInfo = flag("expose-info");
+const roadCloseups = flag("roads");
 const only = opt("only");
 if (only && only !== "renderinfo") usage('--only supports "renderinfo"');
 if (only && scenario !== "baseline") usage("--only applies to --scenario baseline");
@@ -61,11 +63,13 @@ function usage(msg) {
 }
 if (!SCENARIOS.includes(scenario)) usage(`unknown scenario "${scenario}" (${SCENARIOS.join(", ")})`);
 if (profileNames.some((p) => !PROFILES[p])) usage(`unknown profile (${Object.keys(PROFILES).join(", ")})`);
+if (roadCloseups && (scenario !== "closeup" || !exposeInfo)) usage("--roads requires --scenario closeup --expose-info");
 
 // ---- global deadline ----------------------------------------------------
 const MAX_SECONDS = 60;
 const timeoutSec = Number(opt("timeout") ?? process.env.BROWSER_CHECK_TIMEOUT ?? MAX_SECONDS);
 if (!(timeoutSec > 0)) usage("--timeout / BROWSER_CHECK_TIMEOUT must be a positive number of seconds");
+if (timeoutSec > MAX_SECONDS && roadCloseups) usage(`road closeups stay within ${MAX_SECONDS} s`);
 if (timeoutSec > MAX_SECONDS && !flag("comprehensive")) usage(`timeout above ${MAX_SECONDS} s needs --comprehensive (routine checks stay within ${MAX_SECONDS} s)`);
 const deadline = T0 + timeoutSec * 1000;
 const remaining = () => deadline - Date.now();
@@ -74,9 +78,13 @@ const cap = (ms) => Math.max(1000, Math.min(ms, remaining())); // per-wait timeo
 const launch = { headless: !flag("headed") };
 if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
 else launch.channel = process.env.BROWSER_CHANNEL ?? "chrome";
-// Software GL so WebGL works in headless/CI-like environments.
-launch.args = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", ...(process.env.BROWSER_ARGS?.split(/\s+/).filter(Boolean) ?? [])];
+// Software GL so WebGL works in headless/CI-like environments, except for native GPU road captures.
+launch.args = [
+  ...(roadCloseups ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]),
+  ...(process.env.BROWSER_ARGS?.split(/\s+/).filter(Boolean) ?? []),
+];
 const softwareGL = launch.args.some((a) => /swiftshader/i.test(a));
+if (roadCloseups && softwareGL) usage("--roads requires native GPU Chrome");
 if (scenario === "p1-1-shadows" && softwareGL && !flag("comprehensive"))
   usage("scenario p1-1-shadows is too heavy for software GL (SwiftShader); run --scenario smoke and report the rest as unverified, or pass --comprehensive if the task requires it");
 
@@ -422,6 +430,10 @@ async function runCloseup(page, ctx) {
     ctx.check("closeup needs --expose-info (window.__gemlikFocus)", false);
     return;
   }
+  if (roadCloseups) {
+    await runRoadCloseups(page, ctx);
+    return;
+  }
   const vec = JSON.parse(readFileSync(path.join(root, "public/data/vectors.json"), "utf8"));
   const clockTower = JSON.parse(readFileSync(path.join(root, "src/clock-tower.json"), "utf8")); // shared with src/landmarks.ts
   const centre = (list, id) => {
@@ -493,6 +505,33 @@ async function runCloseup(page, ctx) {
   ctx.check("closeup views captured", true, `${views.length} views`);
 }
 
+async function runRoadCloseups(page, ctx) {
+  const renderer = await page.locator("#city").evaluate((canvas) => {
+    const gl = canvas.getContext("webgl2");
+    const debug = gl?.getExtension("WEBGL_debug_renderer_info");
+    return debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : null;
+  });
+  ctx.info.glRenderer = renderer;
+  const hardware = !!renderer && !/swiftshader|software|llvmpipe|softpipe|basic render|\bwarp\b/i.test(renderer);
+  ctx.check("native GPU renderer available", hardware, renderer ?? "unidentified WebGL renderer");
+  if (!hardware) return;
+
+  // Seeded traffic starts on both stretches. Frame several seconds of travel from the home orientation.
+  const views = [
+    { label: "road-narrow", roadId: "w50447350/0", x: 304, z: -254, zoom: 22 },
+    { label: "road-main", roadId: "w260920447/0", x: -155, z: -315, zoom: 19 },
+  ];
+  await setHour(page, 14);
+  for (const { label, ...view } of views) {
+    const { x, z, zoom } = view;
+    await page.evaluate(([a, b, c]) => window.__gemlikFocus(a, b, c), [x, z, zoom]);
+    await settle(page, 0);
+    await page.screenshot({ path: ctx.shot(`closeup-${label}`), timeout: cap(5000) });
+    ctx.info[`closeup_${label}`] = view;
+  }
+  ctx.check("road closeups captured", true, `${views.length} views`);
+}
+
 // ---- main ---------------------------------------------------------------
 try {
   report.url = await startServer();
@@ -510,7 +549,7 @@ try {
     context.setDefaultNavigationTimeout(cap(30000));
     const res = { checks: [], info: {}, console: [], pageErrors: [], requestFailures: [], badResponses: [], externalRequests: [], screenshots: [] };
     const check = (n, ok, detail = "") => res.checks.push({ name: n, ok: !!ok, detail });
-    const tools = await pixelTools(context);
+    const tools = roadCloseups ? null : await pixelTools(context);
     const page = await context.newPage();
     page.on("console", (m) => ["error", "warning"].includes(m.type()) && res.console.push({ type: m.type(), text: m.text().slice(0, 300) }));
     page.on("pageerror", (e) => res.pageErrors.push(String(e.message).slice(0, 300)));
@@ -532,7 +571,7 @@ try {
       const readyMs = Date.now() - tNav;
       res.info.coarsePointer = await isMobile(page);
       check(`profile pointer matches (${name})`, res.info.coarsePointer === (name === "mobile"));
-      await page.screenshot({ path: shot("page") });
+      if (!roadCloseups) await page.screenshot({ path: shot("page") });
       const ctx = { check, info: res.info, shot, tools, readyMs };
       await (scenario === "smoke" ? runSmoke : scenario === "baseline" ? runBaseline : scenario === "closeup" ? runCloseup : runShadows)(page, ctx);
       if (scenario === "p1-1-shadows") await runSmoke(page, ctx);

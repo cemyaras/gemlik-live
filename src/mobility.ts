@@ -596,22 +596,29 @@ export function streets(
   return group;
 }
 
+const CAR_BODY_WIDTH = 1.7;
+const MIN_CAR_SCALE = 0.75;
+
 type Route = {
   path: Point[];
   distances: number[];
   total: number;
-  width: number;
+  carScale: number;
+  laneOffset: number;
   oneWay: Road["oneway"];
 };
 function route(r: Road): Route {
   const distances = [0];
   for (let i = 1; i < r.path.length; i++)
     distances.push(distances[i - 1] + length(r.path[i - 1], r.path[i]));
+  const carScale = Math.min(1, Math.max(MIN_CAR_SCALE, r.width / 2.4));
+  const edgeClearance = Math.max(0, (r.width - CAR_BODY_WIDTH * carScale) / 2);
   return {
     path: r.path,
     distances,
     total: distances[distances.length - 1],
-    width: r.width,
+    carScale,
+    laneOffset: Math.min(1.55, r.width * 0.19, edgeClearance),
     oneWay: r.oneway,
   };
 }
@@ -621,6 +628,7 @@ export function traffic(roads: Road[], height: Height) {
   const routes = roads
     .filter(
       (r) =>
+        r.width >= CAR_BODY_WIDTH * MIN_CAR_SCALE &&
         !paths.has(r.kind) &&
         !["construction", "proposed", "raceway", "platform"].includes(r.kind) &&
         !["private", "no"].includes(
@@ -648,7 +656,7 @@ export function traffic(roads: Road[], height: Height) {
     };
   });
   const body = new T.InstancedMesh(
-    new T.BoxGeometry(1.7, 0.77, 3.9),
+    new T.BoxGeometry(CAR_BODY_WIDTH, 0.77, 3.9),
     new T.MeshStandardMaterial({ roughness: 0.56 }),
     count,
   );
@@ -684,12 +692,11 @@ export function traffic(roads: Road[], height: Height) {
         f = (c.s - r.distances[j - 1]) / Math.max(0.01, seg);
       const dx = (b[0] - a[0]) / Math.max(0.01, seg),
         dz = (b[1] - a[1]) / Math.max(0.01, seg),
-        offset = Math.min(1.55, r.width * 0.19) * c.dir;
+        offset = r.laneOffset * c.dir;
       const x = a[0] + f * (b[0] - a[0]) - dz * offset,
         z = a[1] + f * (b[1] - a[1]) + dx * offset;
       obj.rotation.y = Math.atan2(dx * c.dir, dz * c.dir);
-      // Narrow streets (estimated widths can be about 2 m): slim the car so it stays on the ribbon.
-      obj.scale.set(Math.min(1, Math.max(0.75, r.width / 2.4)), 1, 1);
+      obj.scale.set(r.carScale, 1, 1);
       obj.position.set(x, height(x, z) + 1.14, z);
       obj.updateMatrix();
       body.setMatrixAt(i, obj.matrix);
