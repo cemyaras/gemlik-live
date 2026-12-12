@@ -44,11 +44,11 @@ The Orchestrator decides status changes and delegates the edit to Worker, which 
 | P1.4 | TODO | P1 | P0.3 (soft) | |
 | P1.5 | TODO | P1 | P0.3 (soft) | |
 | P1.6 | DONE | P1 early | P0.3 (soft) | grid convergence for compass and sun azimuth started 2026-12-09; gridConvergence(lon,lat) in src/geography.ts; γ=+1.397° at origin (TS 1.397319° vs pyproj 1.397323°, scripts/grid_convergence.py PASS); sun azimuth rotated into grid axes, orientNorth() aligns to true meridian; build ✓; smoke ✓ desktop+mobile; artifacts .harness/artifacts/P1.6-20261209T153000Z/round-1; no independent Reviewer. Not verified: shadow/N alignment visually in a browser (SwiftShader policy); convergence variation across area (~0.003°) ignored; home view still grid-aligned |
-| P1.7 | TODO | P1 early | P0.3 (soft) | |
+| P1.7 | IN_PROGRESS | P1 early | P0.3 (soft) | Measuring footprint area, thinness and study-area boundary contact before pipeline cleanup. |
 | P1.8 | TODO | P1 | P0.3 (soft) | |
 | P1.9 | TODO | P1 | P0.3 (soft) | |
 | P1.10 | TODO | P1 early | P0.3 (soft) | Default-language behaviour needs owner input (O7 OPEN, `PROJECT_DECISIONS.md:40`); do not decide unilaterally; not a gate column in ROADMAP |
-| P2.1 | TODO | P2 early | – | Research; no source adopted before O6 |
+| P2.1 | IN_PROGRESS | P2 early | – | Research; no source adopted before O6; Research started with a reproducible local building-height source and terrain sample check. |
 | P2.2 | BLOCKED | P2 | P2.1 | Blocked by O6 (OPEN, `PROJECT_DECISIONS.md:39`); ROADMAP:44 |
 | P2.3 | TODO | P2 | – | Licence rules apply (O5 OPEN, `PROJECT_DECISIONS.md:38`) |
 | P2.4 | TODO | P2 | – | |
