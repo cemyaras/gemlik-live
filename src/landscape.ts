@@ -299,8 +299,10 @@ export function landscape(v: Vectors, t: Terrain) {
     void main(){
       float t=uTime*.65; vec2 bk=texture2D(shore,st).rg; float bank=bk.r;
       float swell=noise(p*.012+vec2(t*.012,0.));
-      float fleck=sin(p.y*.89+p.x*.18+noise(p*.10)*3.1+t);
-      float glint=smoothstep(.80,.998,fleck)*smoothstep(.50,.84,noise(vec2(p.x*.12,p.y*.26)+t*.02))*smoothstep(.22,.80,swell);
+      float ripple=noise(p*.42+vec2(.06,-.03)*t);
+      float finePhase=dot(p,vec2(.76,1.34))+ripple*4.+t*1.4;
+      float fineDetail=1.-smoothstep(.7,2.5,fwidth(finePhase));
+      float glint=smoothstep(.65,1.,sin(finePhase))*smoothstep(.44,.79,ripple)*fineDetail;
       // Analytic wave slope (sum of three travelling sines), no textures.
       vec2 d=vec2(0.);
       d+=vec2(.31,.95)*cos(dot(p,vec2(.31,.95))*.55+t*1.3)*.55;
@@ -308,16 +310,19 @@ export function landscape(v: Vectors, t: Terrain) {
       d+=vec2(.95,-.3)*cos(dot(p,vec2(.95,-.3))*1.7+t*2.1)*.18;
       vec3 n=normalize(vec3(-d.x*.045,1.,-d.y*.045));
       float fres=.04+.96*pow(1.-clamp(dot(n,normalize(vView)),0.,1.),3.);
-      // Depth: wide coast-distance field, turquoise shallows to deep blue.
+      // Muted teal at the bank rolling into blue across the wide coast-distance field.
       float depth=smoothstep(.04,.62,bank);
-      vec3 deep=vec3(.03,.15,.29),shallows=vec3(.12,.50,.50);
+      vec3 deep=vec3(.027,.105,.19),shallows=vec3(.068,.27,.28);
       vec3 c=mix(deep,shallows,clamp(depth+.12*swell-.04,0.,1.));
-      c=mix(c,uSky,clamp((uSkyMix+.05*swell)*daylight+.05*(1.-daylight)+fres*.55*daylight,0.,1.));
-      // Foam: narrow band at the shoreline, breaking in slow pulses.
-      float line=smoothstep(.1,.38,bk.g)*(1.-smoothstep(.5,.64,bk.g));
-      float foam=line*(.72+.28*sin(bk.g*30.-t*2.2+noise(p*.35)*6.))*smoothstep(.1,.5,noise(p*.5+t*.1)+.3);
-      c=mix(c,vec3(.97,.99,.98),clamp(foam*1.25,0.,1.)*.92);
-      c+=glint*uGlint*.17*clamp(1.-fwidth(fleck)*.4,0.,1.);
+      c*=1.+(ripple-.5)*.15*fineDetail;
+      c=mix(c,uSky,clamp((uSkyMix+.035*swell)*daylight+.05*(1.-daylight)+fres*.48*daylight,0.,1.));
+      // Short wavelets move across the narrow coast field in uneven patches.
+      float foamNoise=noise(p*.18+vec2(-.02,.035)*t);
+      float crest=.33+.075*sin(t*1.65+foamNoise*7.);
+      float line=1.-smoothstep(.025,.10,abs(bk.g-crest));
+      float foam=line*smoothstep(.50,.77,foamNoise)*mix(.18,1.,daylight);
+      c=mix(c,vec3(.50,.63,.60),foam*.38);
+      c+=glint*uGlint*(.028*daylight);
       c=mix(c*vec3(.12,.2,.31),c,daylight);
       gl_FragColor=vec4(c,1.);
       #include <tonemapping_fragment>

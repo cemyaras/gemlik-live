@@ -68,7 +68,7 @@ const wat = v.water.map((w) => ({ id: w.id, rings: w.rings, box: bb(w.rings) }))
 const carriage = v.roads.filter((r) => !["footway", "path", "pedestrian", "steps", "cycleway"].includes(r.kind));
 const hit = (list, x, z) => list.find((o) => x >= o.box[0] && x <= o.box[2] && z >= o.box[1] && z <= o.box[3] && inRing(x, z, o.rings[0]) && !o.rings.slice(1).some((h) => inRing(x, z, h)));
 
-const names = waterfront ? ["box", "cyl", "rock", "pyramid"] : ["box", "cyl", "sphere", "cone", "pyramid"];
+const names = waterfront ? ["box", "cyl", "rock", "pyramid", "crown"] : ["box", "cyl", "sphere", "cone", "pyramid"];
 const viol = { building: new Map(), road: new Map(), sea: new Map() };
 const relief = [];
 const m = { e: null };
@@ -116,8 +116,8 @@ group.children.forEach((mesh, mi) => {
 console.log(`instances checked: ${total}`);
 if (waterfront) {
   const tris = group.children.reduce((s, c) => s + (c.geometry.index ? c.geometry.index.count : c.geometry.attributes.position.count) / 3 * (c.instanceMatrix ? c.count : 1), 0);
-  console.log(`waterfront: placed ${waterfrontStats.placed}, rejected by generator ${waterfrontStats.rejected}, paving tiles ${waterfrontStats.tiles}, pier/mole items ${waterfrontStats.pier}`);
-  console.log(`  instances per mesh (box, cyl, rock, pyramid): ${group.children.filter((c) => c.instanceMatrix).map((c) => c.count).join(", ")}`);
+  console.log(`waterfront: placed ${waterfrontStats.placed}, rejected by generator ${waterfrontStats.rejected}, paving tiles ${waterfrontStats.tiles}, pier/mole items ${waterfrontStats.pier}, planting islands ${waterfrontStats.islands}`);
+  console.log(`  instances per mesh (${names.join(", ")}): ${group.children.filter((c) => c.instanceMatrix).map((c) => c.count).join(", ")}`);
   console.log(`  intended sea items (sea test exempt): ${flagCount[1]}, building-attached (building test exempt): ${flagCount[2]}, draw calls: ${group.children.length}, triangles: ${Math.round(tris)}`);
 }
 if (market) console.log(`market: placed ${marketStats.placed}, rejected by generator ${marketStats.rejected}, paving tiles ${marketStats.tiles}`);

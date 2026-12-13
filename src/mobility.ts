@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Area, Building, Road, Vectors, Point, Height } from "./geography";
 import { Triangles, bounds, contains, hash, random } from "./geography";
 import { isMarketLane } from "./market";
+import clockTower from "./clock-tower.json";
 
 // Promenade street furniture templates (estimated look from owner-supplied reference photographs): each is one merged
 // vertex-coloured geometry drawn as one InstancedMesh. Local frame: +z = front, origin on the ground.
@@ -88,6 +89,7 @@ const asphalt: Record<string, string> = {
 };
 const walkway = new Set(["footway", "pedestrian", "cycleway", "corridor"]);
 const SIDEWALK_MIN = { main: 5, minor: 4.4 }; // metres; below this the width is at/near the clearance floor: no extra geometry
+const TOWER_JUNCTION_RADIUS = 38; // m: includes the split approach roads that merge into the roundabout
 const PROMENADE_REACH = 25; // m from the coastline for a footway/pedestrian way to count as waterfront promenade
 // Rendered promenade band (estimated from owner-supplied photographs: ~5-8 m wide; the mapped footway is ~2 m). Only the
 // drawn band widens, the mapped width and centreline in the data are unchanged. It is clamped per vertex so it stops
@@ -339,6 +341,38 @@ export function streets(
         surface.add(p, s, r, c, undefined, flag);
         surface.add(p, r, q, c, undefined, flag);
       };
+      const splitAtTower = (
+        lo: number,
+        hi: number,
+        offset: number,
+        outside: (lo: number, hi: number) => void,
+        inside?: (lo: number, hi: number) => void,
+      ) => {
+        // Split at the junction boundary independently of the road's 5 m subdivisions.
+        const [x0, , z0] = vertex(lo, offset, 0);
+        const [x1, , z1] = vertex(hi, offset, 0);
+        const dx = x1 - x0,
+          dz = z1 - z0,
+          x = x0 - clockTower.x,
+          z = z0 - clockTower.z,
+          lengthSq = dx * dx + dz * dz,
+          projection = x * dx + z * dz,
+          distanceSq = x * x + z * z - TOWER_JUNCTION_RADIUS ** 2,
+          crossing = projection * projection - lengthSq * distanceSq;
+        if (crossing <= 0) {
+          if (distanceSq < 0) inside?.(lo, hi);
+          else outside(lo, hi);
+          return;
+        }
+        const reach = Math.sqrt(crossing),
+          enter = lo + ((-projection - reach) / lengthSq) * (hi - lo),
+          exit = lo + ((-projection + reach) / lengthSq) * (hi - lo);
+        if (enter > lo) outside(lo, Math.min(hi, enter));
+        if (exit < hi) outside(Math.max(lo, exit), hi);
+        if (enter < hi && exit > lo) inside?.(Math.max(lo, enter), Math.min(hi, exit));
+      };
+      const marking = (lo: number, hi: number, left: number, right: number, y: number, color: T.Color) =>
+        splitAtTower(lo, hi, (left + right) / 2, (from, to) => strip(from, to, left, right, y, color));
       // Vertical kerb face along one side of the ribbon.
       const face = (
         lo: number,
@@ -365,34 +399,32 @@ export function streets(
       for (let j = 0; j < steps; j++) {
         const lo = j / steps,
           hi = (j + 1) / steps;
-        if (sidewalk) {
-          // The raised sidewalk reuses the P1.2 shoulder band, so it never grows past the cleared width.
+        if (!pedestrian) {
           for (const side of [-1, 1]) {
             const near = side * w,
-              far = side * (w + edge);
-            face(lo, hi, near, roadY, roadY + 0.14, curb);
-            if (main)
-              strip(lo, hi, Math.min(near, side * (w + 0.12)), Math.max(near, side * (w + 0.12)), roadY + 0.2, kerbTrim);
-            strip(
+              far = side * (w + edge),
+              left = Math.min(near, far),
+              right = Math.max(near, far);
+            splitAtTower(
               lo,
               hi,
-              Math.min(near, far),
-              Math.max(near, far),
-              roadY + 0.14,
-              pave,
-            );
-            strip(
-              lo,
-              hi,
-              side < 0 ? -w : w - 0.25,
-              side < 0 ? -w + 0.25 : w,
-              roadY + 0.04,
-              gutter,
+              (near + far) / 2,
+              (from, to) => {
+                if (!sidewalk) {
+                  strip(from, to, left, right, 0.33, shoulder);
+                  return;
+                }
+                // The raised sidewalk reuses the P1.2 shoulder band.
+                face(from, to, near, roadY, roadY + 0.14, curb);
+                strip(from, to, left, right, roadY + 0.14, pave);
+                if (main)
+                  strip(from, to, Math.min(near, side * (w + 0.12)), Math.max(near, side * (w + 0.12)), roadY + 0.2, kerbTrim);
+                strip(from, to, side < 0 ? -w : w - 0.25, side < 0 ? -w + 0.25 : w, roadY + 0.04, gutter);
+              },
+              // Keep the full ribbon filled where the merging roads cross each other's shoulders.
+              (from, to) => strip(from, to, left, right, roadY, base),
             );
           }
-        } else if (!pedestrian) {
-          strip(lo, hi, -w - edge, -w, 0.33, shoulder);
-          strip(lo, hi, w, w + edge, 0.33, shoulder);
         }
         const mid = (lo + hi) / 2,
           wS = wsAt(mid),
@@ -448,7 +480,7 @@ export function streets(
           // White edge lines just inside the kerb/gutter (estimated marking, not mapped).
           for (const side of [-1, 1]) {
             const o0 = side * (w - 0.5);
-            strip(lo, hi, Math.min(o0, o0 - side * 0.13), Math.max(o0, o0 - side * 0.13), roadY + 0.1, edgeLine);
+            marking(lo, hi, Math.min(o0, o0 - side * 0.13), Math.max(o0, o0 - side * 0.13), roadY + 0.1, edgeLine);
           }
         }
       }
@@ -460,7 +492,7 @@ export function streets(
           pos < travelled + len;
           pos += solid ? 4 : 8
         ) {
-          strip(
+          marking(
             Math.max(0, (pos - travelled) / len),
             Math.min(1, (pos + dash - travelled) / len),
             -0.12,

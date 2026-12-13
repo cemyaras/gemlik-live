@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 
+from pyproj import Transformer
 from shapely.geometry import LineString, Polygon
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BBOX = [29.1481, 40.4265, 29.1599, 40.4355]
+DEFAULT_BBOX = [29.1481, 40.4195, 29.1755, 40.4355]
 
 
 def validate(directory):
@@ -28,6 +29,10 @@ def validate(directory):
         raise ValueError("Terrain does not cover the vector extract")
     if vectors["meta"]["crs"] != terrain["crs"]:
         raise ValueError("Vector and elevation coordinate systems differ")
+    project = Transformer.from_crs("EPSG:4326", terrain["crs"], always_xy=True)
+    origin_distance = math.dist(project.transform(*vectors["origin"]), terrain["originUTM"])
+    if not math.isfinite(origin_distance) or origin_distance > 1e-6:
+        raise ValueError("Vector and elevation origins differ")
     for layer in ["buildings", "roads", "water", "areas"]:
         feature_ids = [item["id"] for item in vectors[layer]]
         if len(set(feature_ids)) != len(feature_ids):

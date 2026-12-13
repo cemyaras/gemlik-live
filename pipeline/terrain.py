@@ -15,7 +15,9 @@ from rasterio.transform import from_origin
 from rasterio.warp import Resampling, reproject
 
 PROJECT = Path(__file__).resolve().parents[1]
-DEFAULT_BBOX = (29.1481, 40.4265, 29.1599, 40.4355)
+DEFAULT_BBOX = (29.1481, 40.4195, 29.1755, 40.4355)
+# Match the fixed WGS84 origin in vectors.py to preserve the terrain sample lattice.
+ORIGIN = (29.154, 40.431)
 CRS = "EPSG:32635"
 BASE_URL = "https://copernicus-dem-30m.s3.amazonaws.com"
 CREDIT = ("produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 "
@@ -51,7 +53,7 @@ def generate(bounds, spacing, cache):
     if not (west < east and south < north and spacing > 0):
         raise ValueError("Expected west,south,east,north and positive spacing")
     project = Transformer.from_crs("EPSG:4326", CRS, always_xy=True)
-    origin_e, origin_n = project.transform((west + east) / 2, (south + north) / 2)
+    origin_e, origin_n = project.transform(*ORIGIN)
     left, bottom, right, top = project.transform_bounds(*bounds, densify_pts=21)
     x0 = math.floor((left - origin_e) / spacing) * spacing
     z0 = math.floor((origin_n - top) / spacing) * spacing

@@ -7,6 +7,7 @@ import { LANDMARK_BUILDING_TEXT, landmarkBuilding } from "./landmark-buildings";
 import { squareFurniture } from "./square-furniture";
 import { marketDetails } from "./market";
 import { waterfrontDetails } from "./waterfront";
+import { quayLights } from "./quay-lights";
 import { boats, streets, traffic } from "./mobility";
 import { bounds, gridConvergence } from "./geography";
 import type { Building } from "./geography";
@@ -77,15 +78,18 @@ export async function createCity(
   sun.castShadow = true;
   const land = landscape(v, t),
     build = architecture(v.buildings, land.height, { roads: v.roads, water: v.water, bounds: v.bounds }),
-    trees = vegetation(v, land.height);
+    trees = vegetation(v, land.height),
+    quay = quayLights();
   // Landmark detail rides on the Buildings layer; added after the existing building draws.
   build.group.add(
     mosqueDetails(v.buildings, land.height),
     clockTower(land.height),
     squareFurniture(land.height, v.roads),
     marketDetails(v.buildings, v.roads, land.height),
-    waterfrontDetails(v.buildings, v.roads, v.areas, v.water, v.bounds, land.height),
+    waterfrontDetails(v.buildings, v.roads, v.areas, v.water, v.bounds, land.height, quay.addLamp),
   );
+  const quayGlow = quay.build();
+  build.group.add(quayGlow.mesh);
   const roads = streets(v.roads, land.height, v.water, v.bounds, v.buildings),
     cars = traffic(v.roads, land.height),
     fleet = boats(v);
@@ -314,6 +318,7 @@ export async function createCity(
       .multiplyScalar(0.55 + 0.45 * goldLight + 0.5 * gold);
     land.uniforms.daylight.value = daytime;
     build.walls.emissiveIntensity = 1.25 * (1 - daytime);
+    quayGlow.setStrength(1 - T.MathUtils.smoothstep(vertical, -0.13, 0.065));
     if (
       !Number.isFinite(lastShadowAngle) ||
       Math.abs(lastShadowAngle - angle) > 0.035

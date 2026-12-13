@@ -82,6 +82,7 @@ byId("plus").onclick = () => city?.zoom(1.25);
 byId("minus").onclick = () => city?.zoom(0.8);
 byId("reset").onclick = () => city?.reset();
 const dialog = byId<HTMLDialogElement>("dataDialog");
+byId("iskeleProvenance").textContent = UI_TEXT.iskeleProvenance.en;
 for (const id of ["credits", "sources", "footSources"])
   byId(id).onclick = () => dialog.showModal();
 byId("buildStamp").textContent = `${UI_TEXT.build} ${__BUILD_TIME__}`;
@@ -180,8 +181,11 @@ async function overview() {
     v.meta.attribution + " Overture release " + v.meta.overtureRelease + ".";
   dialog.querySelector("article")!.append(provenance);
   const estimate = document.createElement("p");
+  const heightSources = v.meta.heightSources;
+  const estimatedHeights = (heightSources.estimated ?? 0) +
+    (heightSources["estimated from mapped floors"] ?? 0);
   estimate.textContent =
-    (v.meta.heightSources.estimated ?? 0).toLocaleString() +
+    estimatedHeights.toLocaleString() +
     " displayed building heights are estimated in this extract.";
   dialog.querySelectorAll("article")[2].append(estimate);
   const credit = document.createElement("p");

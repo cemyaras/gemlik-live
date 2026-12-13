@@ -1,5 +1,5 @@
 import * as T from "three";
-import { hash, random } from "./geography";
+import { hash, random, surface, Triangles } from "./geography";
 import type { Area, Building, Height, Point, Road } from "./geography";
 import { LANDMARK_BUILDINGS } from "./landmark-buildings";
 
@@ -10,15 +10,14 @@ import { LANDMARK_BUILDINGS } from "./landmark-buildings";
 // (footways, roads, the pier ring) and are filtered at build time against building footprints, carriageways and the
 // sea (except the intended pier, mole-rock, quay-edge rock and mooring items, flagged in `userData.seaOk`). Seeded from
 // ids (rule 13, no Math.random). Static: the ferry and the small boats are moored and do not move, so no shadow-map
-// update is needed (rule 14). Five draw calls: boxes, cylinders, rocks (icosahedra), square pyramids (roofs,
-// umbrellas) and one vertex-coloured paving mesh.
+// update is needed (rule 14). Furniture, stone paving and olive crowns use shared meshes.
 
 export const WATERFRONT_TEXT = {
   group: "Waterfront: pier, quay promenade, moored ferry and boats (estimated, owner-supplied reference photographs, appearance only)",
 };
 
 /** Counts printed by scripts/square-placement.mjs --waterfront. */
-export const waterfrontStats = { placed: 0, rejected: 0, tiles: 0, pier: 0 };
+export const waterfrontStats = { placed: 0, rejected: 0, tiles: 0, pier: 0, islands: 0 };
 
 type Part = { m: T.Matrix4; c: T.Color; s: number }; // s: 1 = intended sea item, 2 = building-attached (facade / roof)
 const OPEN_KINDS = ["footway", "path", "pedestrian", "steps", "cycleway"];
@@ -66,16 +65,19 @@ export function waterfrontDetails(
   water: Area[],
   bounds: [number, number, number, number],
   height: Height,
+  addLampGlow?: (bulb: T.Vector3, surface: Height) => void,
 ) {
-  waterfrontStats.placed = waterfrontStats.rejected = waterfrontStats.tiles = waterfrontStats.pier = 0;
+  waterfrontStats.placed = waterfrontStats.rejected = waterfrontStats.tiles = waterfrontStats.pier = waterfrontStats.islands = 0;
   const boxes: Part[] = [],
     cyls: Part[] = [],
     rocks: Part[] = [],
-    pyramids: Part[] = [];
+    pyramids: Part[] = [],
+    crowns: Part[] = [];
   const o = new T.Object3D(),
     parent = new T.Object3D(),
     euler = new T.Euler();
   let gy: number | undefined; // ground override (pier deck, water line, roofs)
+  let groundPitch = 0, groundRoll = 0; // local terrain grade for the plaza beds
   let seaOk = false; // parts placed while true are intended pier / mole / mooring / quay-edge items (may stand in the sea)
   let attached = false; // parts placed while true sit on a building facade / roof
   const put = (
@@ -83,7 +85,7 @@ export function waterfrontDetails(
     sx: number, sy: number, sz: number, color: string, rz = 0, rx = 0,
   ) => {
     parent.position.set(x, gy ?? height(x, z), z);
-    parent.rotation.set(0, yaw, 0);
+    parent.rotation.set(groundPitch, yaw, groundRoll, "YXZ");
     parent.scale.set(1, 1, 1);
     parent.updateMatrix();
     o.position.set(lx, ly, lz);
@@ -209,12 +211,14 @@ export function waterfrontDetails(
   const lat = (s: Sample, sea: number, d: number): Point => [s.x + s.tz * sea * d, s.z - s.tx * sea * d];
 
   // --- Props ---------------------------------------------------------------------------------------------------
-  const lamp = (x: number, z: number, yaw: number, arm: number) => {
+  const promenadeHeight = (x: number, z: number) => height(x, z) + 0.18;
+  const lamp = (x: number, z: number, yaw: number, arm: number, surface = promenadeHeight) => {
     // Tall dark-grey pole with one arm pointing along local z * `arm` (+1 / -1).
     cyl(x, z, 0, 0, 0, 0, 0.34, 0.5, "#3a3e40");
     cyl(x, z, 0, 0, 0, 0, 0.2, 6.2, "#464b4e");
     box(x, z, yaw, 0, 6.1, arm * 0.7, 0.09, 0.09, 1.5, "#464b4e");
     box(x, z, yaw, 0, 5.98, arm * 1.45, 0.3, 0.14, 0.7, "#f1eedd");
+    addLampGlow?.(new T.Vector3().setFromMatrixPosition(boxes[boxes.length - 1].m), surface);
   };
   const bench = (x: number, z: number, yaw: number, back: number) => {
     // Slatted wooden bench, 1.9 m along local x; the backrest is on local z * `back`.
@@ -302,7 +306,7 @@ export function waterfrontDetails(
     // Lamp posts alternate along both edges, benches face the water, bollards close to the edge.
     for (let l = 14, k = 0; l < L - 12; l += 21, k++) {
       const w = (k % 2 ? 1 : -1) * (half - 1.0);
-      deckItem(l, w, 0.6, 0.6, (x, z) => lamp(x, z, yaw, -Math.sign(w)));
+      deckItem(l, w, 0.6, 0.6, (x, z) => lamp(x, z, yaw, -Math.sign(w), deckY));
     }
     for (let l = 26, k = 0; l < L - 20; l += 29, k++) {
       const w = (k % 2 ? 1 : -1) * (half - 2.5);
@@ -494,6 +498,96 @@ export function waterfrontDetails(
     gy = undefined;
   }
 
+  // The open apron between the last straight north-quay segment and the bend in Kordonu.
+  // Work in metres along that segment and landward from it, leaving the pier throat clear.
+  const plazaStart = north.path?.at(-2);
+  const plazaEnd = north.path?.at(-1);
+  let plaza: T.Mesh | undefined;
+  if (plazaStart && plazaEnd) {
+    const length = Math.hypot(plazaEnd[0] - plazaStart[0], plazaEnd[1] - plazaStart[1]);
+    const tx = (plazaEnd[0] - plazaStart[0]) / length;
+    const tz = (plazaEnd[1] - plazaStart[1]) / length;
+    const yaw = -Math.atan2(tz, tx);
+    const apron = { x: plazaStart[0], z: plazaStart[1], tx, tz, yaw };
+    const at = (s: number, depth: number): Point => lat(
+      { ...apron, x: apron.x + tx * s, z: apron.z + tz * s }, north.sea, -depth,
+    );
+    const apronOutline: Point[] = [
+      [2, 6.1], [88, 6.1], [88, 23], [85, 38], [71, 42], [37, 34], [20, 29], [10, 19], [2, 14],
+    ];
+    const outline = apronOutline.map(([s, d]) => at(s, d));
+    if (length >= 90 && outline.every(([x, z]) => ok(x, z, yaw, 0, 0, 0.5))) {
+      const stone = new Triangles();
+      const plazaHeight = (x: number, z: number) => height(x, z) + 0.17;
+      surface([outline], plazaHeight, stone, "#d5d1c4", 2.4);
+      plaza = stone.mesh(plazaMaterial(apronOutline));
+      const p = plaza.geometry.getAttribute("position");
+      const coords = new Float32Array(p.count * 2);
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i) - apron.x;
+        const z = p.getZ(i) - apron.z;
+        coords[i * 2] = x * tx + z * tz;
+        coords[i * 2 + 1] = (z * tx - x * tz) * north.sea;
+      }
+      plaza.geometry.setAttribute("plazaST", new T.BufferAttribute(coords, 2));
+
+      const islands = [
+        { s: 27, d: 17, w: 10.8, depth: 4.2, trees: [[-2.7, 1.16], [2.65, 0.92]], seat: 8.5, back: false },
+        { s: 49, d: 26, w: 9.6, depth: 5.2, trees: [[-2.15, 0.94], [2.5, 1.2]], seat: 5.7, back: true },
+        { s: 69, d: 17, w: 9.4, depth: 3.8, trees: [[-2.25, 1.08], [2.4, 0.83]], seat: 7.5, back: false },
+      ];
+      for (const { s, d, w, depth, trees, seat, back } of islands) {
+        const [x, z] = at(s, d);
+        if (!keep(ok(x, z, yaw, w + 1.8, depth + 2.2, 0.8))) continue;
+        waterfrontStats.islands++;
+        gy = plazaHeight(x, z);
+        groundPitch = -north.sea * Math.atan2(plazaHeight(...at(s, d + depth / 2)) - plazaHeight(...at(s, d - depth / 2)), depth);
+        groundRoll = Math.atan2(plazaHeight(...at(s + w / 2, d)) - plazaHeight(...at(s - w / 2, d)), w);
+        box(x, z, yaw, 0, -0.27, 0, w, 0.79, depth, "#949181");
+        box(x, z, yaw, 0, 0.52, 0, w + 0.22, 0.14, depth + 0.22, "#c5bea9");
+        box(x, z, yaw, 0, 0.66, 0, w - 0.38, 0.03, depth - 0.37, "#5e5741");
+        const seatZ = -north.sea * (depth / 2 + 0.26);
+        for (const l of [-seat * 0.41, seat * 0.41]) box(x, z, yaw, l, -0.15, seatZ, 0.23, 0.77, 0.59, "#545953");
+        for (let i = 0; i < 4; i++)
+          box(x, z, yaw, 0, 0.62, seatZ + north.sea * (i - 1.5) * 0.14, seat, 0.085, 0.123, i % 2 ? "#8f5c39" : "#9f7048");
+        if (back) {
+          const backZ = seatZ + north.sea * 0.25;
+          for (const l of [-seat * 0.41, seat * 0.41]) box(x, z, yaw, l, 0.67, backZ, 0.09, 0.5, 0.11, "#545953");
+          for (const y of [0.92, 1.08]) box(x, z, yaw, 0, y, backZ, seat, 0.12, 0.08, "#986640");
+        }
+        const r = random(hash(QUAY_FOOTWAY + ":olive:" + s));
+        const oliveColors = ["#485a3e", "#62754f", "#526948", "#70815a", "#5a704f"];
+        for (const [l, scale] of trees) {
+          const lean = (r() - 0.5) * 0.52;
+          put(cyls, x, z, yaw, l, 0.68 + 1.5 * scale, 0, 0.43 * scale, 3.14 * scale, 0.45 * scale, "#6a5948", lean);
+          put(cyls, x, z, yaw, l + 0.38, 1.95 * scale + 0.68, 0, 0.25 * scale, 1.9 * scale, 0.3 * scale, "#786753", -0.52);
+          put(crowns, x, z, yaw, l, 3.68 * scale + 0.68, 0, 4.12 * scale, 1.88 * scale, 3.85 * scale, "#465d41");
+          for (let i = 0; i < oliveColors.length; i++) {
+            const angle = i * 2.4 + r() * 0.7;
+            const radius = 0.48 + r() * 1.04;
+            const lx = Math.cos(angle) * radius * scale;
+            const lz = Math.sin(angle) * radius * scale;
+            put(crowns, x, z, yaw, l + lx, (3.95 + r() * 0.66) * scale + 0.68, lz,
+              (2.07 + r() * 0.74) * scale, (1.25 + r() * 0.66) * scale, (2.05 + r() * 0.73) * scale,
+              oliveColors[i], r() * 0.65 - 0.32, r() * 0.6 - 0.3);
+          }
+        }
+        const shrubs = back ? ["#59664e", "#858cac", "#6f8190"] : ["#687849", "#938a52", "#7b8d67"];
+        for (let j = 0; j < 15; j++) {
+          const l = (j % 8 - 3.5) * (w - 1.7) / 8 + (r() - 0.5) * 0.46;
+          const zSide = (j < 8 ? -1 : 1) * (depth / 2 - 0.84 - r() * 0.4);
+          const size = 0.46 + r() * 0.45;
+          put(crowns, x, z, yaw, l, 0.74 + size * 0.32, zSide, size * 1.22, size, size, shrubs[j % shrubs.length], 0.3);
+        }
+        const [lx, lz] = at(s + (back ? -1 : 1) * (w / 2 + 2), d + 1.25);
+        groundPitch = groundRoll = 0;
+        gy = plazaHeight(lx, lz);
+        lamp(lx, lz, yaw, -north.sea, plazaHeight);
+        gy = undefined;
+      }
+    }
+  }
+
   // --- Building-attached extras for the waterfront apartment row (landmark-buildings.ts `detail: "front"`).
   const awnings = ["#a8402f", "#3f6fa8", "#3f7f6a", "#d8c9a0", "#c98a2b", "#efe6d2", "#6b4a35"];
   attached = true;
@@ -632,12 +726,67 @@ export function waterfrontDetails(
   mesh(new T.CylinderGeometry(0.5, 0.5, 1, 6), cyls, 0.8);
   mesh(new T.OctahedronGeometry(0.5, 0), rocks, 0.95);
   mesh(roof, pyramids, 0.9);
-  group.userData.seaOk = flags; // per instanced mesh (boxes, cylinders, rocks, pyramids): 1 = intended pier / sea item, 2 = building-attached
+  if (crowns.length) mesh(new T.IcosahedronGeometry(0.5, 1), crowns, 0.9);
+  group.userData.seaOk = flags; // per instanced mesh: 1 = intended pier / sea item, 2 = building-attached
   const pavingMesh = new T.Mesh(
     paving,
     new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   );
   pavingMesh.receiveShadow = true;
   group.add(pavingMesh);
+  if (plaza) group.add(plaza);
   return group;
+}
+
+function plazaMaterial(outline: Point[]) {
+  const mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.91, side: T.DoubleSide });
+  mat.customProgramCacheKey = () => "iskele-plaza-stone";
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPlazaOutline = { value: outline.map(([s, d]) => new T.Vector2(s, d)) };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec2 plazaST;\nvarying vec2 vPlazaST;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPlazaST = plazaST;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec2 vPlazaST;
+        uniform vec2 uPlazaOutline[${outline.length}];
+        float plazaEdgeDistance(vec2 p) {
+          float distanceToEdge = 1000.0;
+          for (int i = 0; i < ${outline.length}; i++) {
+            vec2 a = uPlazaOutline[i];
+            vec2 edge = uPlazaOutline[(i + 1) % ${outline.length}] - a;
+            vec2 delta = p - a;
+            float along = clamp(dot(delta, edge) / dot(edge, edge), 0.0, 1.0);
+            distanceToEdge = min(distanceToEdge, length(delta - edge * along));
+          }
+          return distanceToEdge;
+        }`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        vec2 st = vPlazaST;
+        vec2 footprint = max(fwidth(st), vec2(0.001));
+        // Cross bands meet the stone frame, leaving a slim pale margin outside it.
+        float crossBand = min(abs(st.x - 13.0), min(abs(st.x - 37.5), abs(st.x - 62.0)));
+        float edgeDistance = plazaEdgeDistance(st);
+        float edgeAA = max(0.001, fwidth(edgeDistance));
+        float inside = smoothstep(0.36 - edgeAA, 0.36 + edgeAA, edgeDistance);
+        float frame = inside * (1.0 - smoothstep(1.35 - edgeAA, 1.35 + edgeAA, edgeDistance));
+        float crossStone = inside * (1.0 - smoothstep(0.86, 0.86 + footprint.x, crossBand));
+        float band = max(frame * 0.68, crossStone * 0.56);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.252, 0.272, 0.251), band);
+        float inlay = min(abs(crossBand - 1.12), abs(edgeDistance - 1.58));
+        diffuseColor.rgb *= 1.0 - 0.17 * inside * (1.0 - smoothstep(0.066, 0.066 + footprint.x, inlay))
+                                       * (1.0 - smoothstep(0.08, 0.34, footprint.x));
+        // Staggered rectangular flags with muted shade variation. Suppress the joints at atlas zoom.
+        vec2 tile = st / vec2(1.55, 0.79);
+        tile.x += mod(floor(tile.y), 2.0) * 0.5;
+        vec2 tileCell = floor(tile);
+        float shade = fract(sin(dot(tileCell, vec2(47.13, 133.7))) * 23931.37);
+        vec2 grout = min(fract(tile), 1.0 - fract(tile));
+        vec2 aa = max(fwidth(st / vec2(1.55, 0.79)), vec2(0.001));
+        vec2 joints = vec2(1.0) - smoothstep(vec2(0.018, 0.024), vec2(0.018, 0.024) + aa, grout);
+        float detail = 1.0 - smoothstep(0.12, 0.55, max(aa.x, aa.y));
+        diffuseColor.rgb *= 1.0 + (0.11 * (shade - 0.5) - 0.16 * max(joints.x, joints.y)) * detail;
+      `);
+  };
+  return mat;
 }

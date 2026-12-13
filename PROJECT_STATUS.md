@@ -6,7 +6,7 @@ Current implementation status and known issues. Technical review of the Codex-bu
 
 ## 1. Summary
 
-A working, tidy 1 km² prototype (about 1,900 lines of TypeScript, 640 lines of Python). The pipeline is careful about provenance and validation. The weakest points: no real building heights, coarse DSM terrain, rough road widths, a few simulation bugs, no tests, no performance baseline, and an architecture sized for one small area while the approved scope is the entire city center.
+The December 8 review covered the original 1 km² prototype (about 1,900 lines of TypeScript, 640 lines of Python). The pipeline tracked provenance and validated geometry. The review identified the lack of mapped building heights, coarse DSM terrain, rough road widths, simulation bugs, gaps in testing and performance measurement, and an architecture sized for a small extract.
 
 | Check | Result |
 | --- | --- |
@@ -41,20 +41,21 @@ Consequences: every push to `main` publishes immediately, including any change t
 - Orthographic miniature with orbit, pan, zoom (damping, pan clamped to the study area, keyboard panning), home, zoom and "north" buttons, mobile control drawer, locator mini-map.
 - Terrain mesh from the 25 m DEM, clipped to the skewed study outline, with a cut-section base (strata walls, teal under the sea).
 - Sea polygon from the OSM coastline with a custom shader (noise swell, glints, shore tint from a blurred mask, day/night tint).
-- 1,808 extruded buildings with flat, hip, gable or shed roofs, a 14-style facade atlas, pastel-extended wall colours, night window glow, rooftop props (chimneys, tanks, solar heaters) when zoomed in; click-to-inspect card (source, id, height and provenance).
+- Extruded buildings with flat, hip, gable or shed roofs, a 14-style facade atlas, pastel-extended wall colours, night window glow, rooftop props (chimneys, tanks, solar heaters) when zoomed in; click-to-inspect card (source, id, height and provenance).
 - Road ribbons draped on terrain (class colours, shoulders, dashed centre lines); parks, grass, pedestrian zone and pier draped; procedural trees in green areas.
 - Up to 100 instanced cars, up to 12 boats, animated water.
 - Real solar model for today's date (azimuth, elevation, colour grading, sky, ambient, hand-tuned night). Time slider in 15-min steps, Türkiye time, starts at 14:00; day-cycle button (24 h in about 72 s).
 - Layer toggles (buildings, streets, green spaces, sea and boats, traffic); data-sources dialog with attribution and the count of estimated heights.
 - Balık Pazarı market pass (ESTIMATED art direction from owner-supplied reference photographs, appearance only; `market.ts`, `landmark-buildings.ts`): timber-frame and oriel houses, the salmon mosque look, paving, cafe pavilions, trees, the vaulted covered market. Placement: `node scripts/square-placement.mjs --market` reports 0 building, carriageway or sea violations on 331 instances (last re-run after the polish pass). Not verified on real GPU, iOS or at night. Vault ribs use an oriented bounding box, so they can overhang non-rectangular footprints (unvalidated).
 - Waterfront pass (ESTIMATED, owner-supplied reference photographs, appearance only; `waterfront.ts`): pier head hall, lamps, benches, moored ferry and small boats, rock armour, quay paving, cafe kiosks, parked cars and ~22 art-directed apartment blocks with awnings and balconies. Placement: `node scripts/square-placement.mjs --waterfront` (0 building / carriageway / sea violations except flagged pier items); desktop SwiftShader 156 calls / 267,447 triangles. Not verified: real GPU, iOS, night look; the static ferry can be crossed by the roaming boats.
-- Not implemented: Turkish UI, real weather, current-time start, anything beyond the 1 km² extract.
+- The study area now includes D575, Gemlik Kavşağı and the Hisar approach described in `DATA_SOURCES.md` §1. The full city-centre boundary remains open under O1.
+- Open features: Turkish UI, real weather and current-time start.
 
-Data coverage and the real/estimated/procedural split per element: `DATA_SOURCES.md` §1 and §3. Headline numbers: 1,808 footprints (heights 100 % estimated), 219 road segments (widths 100 % estimated), 25 m DSM grid.
+See `DATA_SOURCES.md` §1 and §3 for dataset coverage and how mapped, estimated and simulated features are represented.
 
 ## 4. Known issues
 
-Severity: **H** visible or accuracy defect with a clear fix, **M** quality or risk, **L** minor. IDs are stable and referenced by ROADMAP and ARCHITECTURE.
+Severity: **H** visible or accuracy defect with a clear fix, **M** quality or risk, **L** minor. IDs are stable and referenced by ROADMAP and ARCHITECTURE. Geographic measurements here refer to the first extract unless dated separately.
 
 ### Geographic accuracy
 
@@ -74,9 +75,10 @@ Severity: **H** visible or accuracy defect with a clear fix, **M** quality or ri
 - **S2 (M) Boats move in reverse.** Each boat oscillates along a fixed heading without turning, so half the time it travels stern-first; peak speed is only about 0.1–0.4 m/s. 12 boats × 3 meshes = 36 non-instanced draw calls.
 - **S3 (M) Cars teleport and ignore the network.** Position wraps with `% total` at the end of each way; no junctions, braking, signals or night headlights; bridges are draped on terrain.
 - **S4 (M) Trees may spawn on buildings or roads.** Seeds ignore buildings (482 m² of park/grass is covered by buildings, *computed*) and paths. Tree count not measured (estimated 100–150).
-- **S5 (L) Night look is uniform:** partly mitigated: windows now vary per building/window (seeded) and a night sky gradient exists (see `docs/ARCHITECTURE.md` §5); still no street lamps, moon or stars.
+- **S5 (L) Night look is uniform:** partly mitigated: windows now vary per building/window (seeded) and a night sky gradient exists (see `docs/ARCHITECTURE.md` §5); the quay, pier and plaza now have simulated lamp glow at dusk and at night.
 - **S6 (L) Roofs are gable for every non-flat building** including sheds; `roof:shape` is read but only `flat` is honoured.
 - **S7 (L) The two inland water polygons are flat colour** while the sea is animated.
+- **Saat Kulesi roundabout markings.** Fixed in code within 38 m of the tower. The roundabout and merging approaches omit procedural centre and edge markings and have flush asphalt shoulders. The İskele plaza, furnishings and facade details are artistic estimates (see DATA_SOURCES.md §3).
 
 ### Performance and compatibility *(code; unmeasured; no targets approved, see O3)*
 
@@ -97,7 +99,7 @@ Severity: **H** visible or accuracy defect with a clear fix, **M** quality or ri
 - **T6 (M) Pipeline robustness:** OSM and DEM caches never expire and OSM/Overture files carry no checksum; shells out to `curl` and the `overturemaps` binary; OSM API bbox limits force subdivision for larger areas (Overpass would suit the city-center scope better); the staging directory is created inside `public/`, so an interrupted run can leave temp files there; README coverage table is maintained by hand.
 - **T7 (L) Hygiene:** 334 MB `.venv`, redundant `.cache` copies (byte-identical to `public/data/vectors.json`), empty `scripts/`, `.ruff_cache` without config.
 
-## 5. Verified README claims
+## 5. First-extract README verification (2026-12-08)
 
 README coverage numbers match the generated data (bbox, 1,000,691 m², 430,336 m² sea, 1,808 pieces: 1,781 OSM / 27 Overture, 219 road segments, area kinds, 43 × 43 grid with 0–47.58 m, 1,810 Overture candidates, all heights estimated). Its deployment section matches the repository and the live site (§2).
 

@@ -6,7 +6,7 @@ Single source of truth for product decisions. Recorded 2026-12-08 from the proje
 
 | ID | Topic | Decision |
 | --- | --- | --- |
-| D1 | Geographic scope | Entire Gemlik city center. Today's data covers only a 1.0 km² part of it (see DATA_SOURCES.md §1). |
+| D1 | Geographic scope | Entire Gemlik city center. The approved incremental expansion includes D575, its Gemlik junction and connecting roads, and the Hisar Yalova Yolu Caddesi approach. See DATA_SOURCES.md §1 for the current extract and O1 for the full boundary. |
 | D2 | Visual style | A balance between miniature aesthetics and realism. Refined 2026-12-09: visual target is "stylised realism" (see O2). Gemlik should look recognisably like the real Gemlik (real geography and architecture, detailed, aesthetic). Existing identity (palette, cut-section base, typography, orthographic atlas camera) is preserved unless a later decision changes it. Photo-realistic third-party 3D tiles are not used (runtime external services, section 2). |
 | D3 | Platforms | Desktop and mobile web browsers. |
 | D4 | Purpose | Personal, non-commercial, open-source project. |
@@ -32,7 +32,7 @@ The earlier rule "no external services, works offline after load" conflicts with
 
 | ID | Question | Notes |
 | --- | --- | --- |
-| O1 | Exact boundary of "entire Gemlik city center" (bbox or polygon, sea and hinterland included?) | Blocks pipeline scaling work and data volume estimates. |
+| O1 | Exact boundary of "entire Gemlik city center" (bbox or polygon, sea and hinterland included?) | The full boundary remains open. The incremental D575 and Hisar expansion in D1 has its own extract boundary. |
 | O2 | What "balance between miniature and realism" means in concrete terms | **Decided in principle 2026-12-09** as "stylised realism" (see D2, D8). The concrete checklist is still to be written from the reference set; no performance targets are implied. Approved visual work order: (1) reference set and light/atmosphere pass; (2) road/pavement design; (3) roof and facade variety; (4) sea and shoreline; (5) vegetation; (6) landmarks (hand-modelled, labelled); (7) textures/PBR only after O3/O10 and licences are settled. |
 | O3 | Supported browser/device matrix and performance targets (frame rate, load time, download size, memory) | No targets have been approved. No target numbers may be written into code or docs as requirements until decided. Baseline measurements (ROADMAP P0) come first. **Owner answer 2026-12-10 (download size only):** the first-load budget may be "a few MB" (birkaç MB). This is a provisional guideline, not an approved target; the exact figure is **OPEN** and must be fixed before any texture is added. Current baseline transfer sizes (local `vite preview` build, not the deployed site; see `docs/baseline/README.md`): desktop 400,419 B, mobile 337,835 B (`docs/baseline/desktop.json`, `mobile.json`). |
 | O4 | Code licence for the public repository | The GitHub repository is public and currently has no LICENSE file. Compatibility with ODbL data redistribution (README states the combined extract is ODbL 1.0) and Copernicus terms must be reviewed. Nothing here grants or assumes any permission. |

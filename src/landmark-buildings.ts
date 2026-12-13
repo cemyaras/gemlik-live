@@ -103,8 +103,9 @@ const MARKET_BUILDINGS: Record<string, LandmarkBuilding> = {
 // heights and bearings only; no match with any photographed building is claimed). 4-6 storeys, cream / pale-yellow /
 // grey / pale-pink walls, a few darker blocks, balcony rows (style 6 mostly), cluttered shop ground floors with blank
 // sign bands, terracotta hips or flat terraces (tanks, dishes and balcony slabs / awnings come from waterfront.ts).
-const WATERFRONT_WALLS = ["#e9dcc0", "#ecdfa8", "#d8d4c8", "#e2c9b9", "#d3dada", "#efe6d2"];
+const WATERFRONT_WALLS = ["#e9dcc0", "#e8dbb4", "#d8d4c8", "#e3cec1", "#d3dada", "#f2ebdf"];
 const WATERFRONT_DARK = ["#a39a8e", "#8f8a85", "#b09a86"];
+const WATERFRONT_ROOFS = ["#aa644d", "#b3785e", "#8e8174", "#a18d7a", "#9c5542"];
 const WATERFRONT_SIGNS = ["#6f7d86", "#a8402f", "#4d6b8a", "#5b7a52", "#8a5a45", "#2f6b8a"];
 const waterfront = (id: string): LandmarkBuilding => {
   const r = random(hash(id + ":waterfront")),
@@ -114,7 +115,7 @@ const waterfront = (id: string): LandmarkBuilding => {
   return {
     wall: dark ? pick(WATERFRONT_DARK) : pick(WATERFRONT_WALLS),
     roof: flat ? "flat" : "hip",
-    roofColor: r() < 0.7 ? tile : tileDark,
+    roofColor: pick(WATERFRONT_ROOFS),
     style: pick([6, 6, 6, 8, 0, 4, 6, 7]),
     ground: 11,
     sign: pick(WATERFRONT_SIGNS),

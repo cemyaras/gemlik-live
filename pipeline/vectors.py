@@ -19,7 +19,9 @@ from shapely.geometry import box, shape, LineString, Polygon, Point
 from shapely.ops import polygonize, unary_union
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BBOX = (29.1481, 40.4265, 29.1599, 40.4355)
+DEFAULT_BBOX = (29.1481, 40.4195, 29.1755, 40.4355)
+# Fixed WGS84 origin keeps existing scene coordinates independent of extract bounds.
+ORIGIN = (29.154, 40.431)
 RELEASE = "2026-11-18.0"
 # Estimated carriageway widths (m) by OSM highway class. These are project estimates for a
 # provenance-labelled placeholder (widthSource "estimated"), not surveyed values: main roads are
@@ -253,9 +255,8 @@ def prepare(bounds, cache, release):
     if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
         raise ValueError("Expected west,south,east,north")
     aoi = box(*bounds)
-    origin = [(w + e) / 2, (s + n) / 2]
     transformer = Transformer.from_crs(4326, 32635, always_xy=True)
-    ox, oy = transformer.transform(*origin)
+    ox, oy = transformer.transform(*ORIGIN)
 
     def local(x, y, z=None):
         east, north = transformer.transform(x, y)
@@ -263,6 +264,13 @@ def prepare(bounds, cache, release):
 
     def metric(geom):
         return transform(geom, local, interleaved=False)
+
+    outline = metric(aoi)
+
+    def within_outline(geom):
+        # A geographic bbox edge can curve in UTM, while the scene cuts along straight edges.
+        projected = metric(geom)
+        return projected if outline.covers(projected) else projected.intersection(outline)
 
     def path(line):
         return [[round(x, 2), round(z, 2)] for x, z in line.coords]
@@ -314,9 +322,8 @@ def prepare(bounds, cache, release):
         kind = area_kind(t)
         if not t.get("building") and not kind:
             return
-        clipped = make_valid(poly).intersection(aoi)
-        for i, piece in enumerate(parts(clipped, "Polygon")):
-            g = metric(piece)
+        clipped = within_outline(make_valid(poly).intersection(aoi))
+        for i, g in enumerate(parts(clipped, "Polygon")):
             if g.area < 0.05:
                 continue
             rec = dict(id=ref if i == 0 else f"{ref}/{i}", rings=rings(g))
@@ -367,10 +374,11 @@ def prepare(bounds, cache, release):
             and t["highway"] not in ("construction", "proposed")
         ):
             width = metres(t.get("width"))
-            for i, g in enumerate(parts(line.intersection(aoi), "LineString")):
+            clipped = within_outline(line.intersection(aoi))
+            for i, g in enumerate(parts(clipped, "LineString")):
                 rec = dict(
                     id=f"{ref}/{i}",
-                    path=path(metric(g)),
+                    path=path(g),
                     kind=t["highway"],
                     width=width or default_width(t["highway"]),
                     widthSource="mapped" if width else "estimated",
@@ -383,7 +391,9 @@ def prepare(bounds, cache, release):
 
     for key, (x, y, t) in nodes.items():
         if t.get("natural") == "tree" and aoi.covers(Point(x, y)):
-            trees.append(dict(id="n" + key, point=[round(v, 2) for v in local(x, y)]))
+            point = local(x, y)
+            if outline.covers(Point(point)):
+                trees.append(dict(id="n" + key, point=[round(v, 2) for v in point]))
 
     # Prefer current OSM geometry. Where an upstream OSM identifier is available,
     # reconcile attributes directly. For other providers reject overlapping footprints.
@@ -416,7 +426,9 @@ def prepare(bounds, cache, release):
         geo = make_valid(shape(item["geometry"])).intersection(aoi)
         if geo.is_empty:
             continue
-        g = metric(geo)
+        g = within_outline(geo)
+        if g.is_empty:
+            continue
         if any(
             g.intersection(building_geoms[k]).area
             > 0.1 * min(g.area, building_geoms[k].area)
@@ -439,14 +451,13 @@ def prepare(bounds, cache, release):
 
     calibrate_widths(roads, building_geoms)
 
-    sea = waters(aoi, coast)
-    water = [dict(id=f"coast/{i}", rings=rings(metric(g))) for i, g in enumerate(sea)]
-    outline = metric(aoi)
+    sea = [piece for g in waters(aoi, coast) for piece in parts(within_outline(g), "Polygon")]
+    water = [dict(id=f"coast/{i}", rings=rings(g)) for i, g in enumerate(sea)]
     meta = dict(
         crs="EPSG:32635",
         retrieved=datetime.now(timezone.utc).date().isoformat(),
         areaM2=round(outline.area),
-        seaM2=round(sum(metric(g).area for g in sea)),
+        seaM2=round(sum(g.area for g in sea)),
         overtureRelease=release,
         overtureCandidates=len(over),
         overtureMatchedOSM=matched,
@@ -459,7 +470,7 @@ def prepare(bounds, cache, release):
     )
     return dict(
         bbox=bounds,
-        origin=origin,
+        origin=ORIGIN,
         bounds=[round(v, 2) for v in outline.bounds],
         outline=rings(outline)[0],
         buildings=buildings,

@@ -1,8 +1,25 @@
 # DATA_SOURCES.md — Gemlik Live
 
-Reviewed 2026-12-08 from the pipeline code, the processed files (`public/data/*.json`) and the cached raw OSM extract. Figures marked *computed* were measured on those files during the review; items marked *not verified* come from documentation or memory and must be checked before being relied on.
+The figures from the 2026-12-08 review refer to the first city-centre extract. Figures marked *computed* were measured on that snapshot. Current coverage is described below.
 
 ## 1. Study area and coordinates
+
+The current WGS84 bbox (west / south / east / north) is **29.1481 / 40.4195 / 29.1755 / 40.4355**. The southeast expansion includes the mapped D575 corridor (OSM name `Bursa-Yalova yolu`), Gemlik Kavşağı and connecting roads. The Hisar Yalova Yolu Caddesi reference address lies about 2 m from OSM secondary way `w600350997`, connected to D575 and Akça Caddesi. OSM carries no name on that way.
+
+| Coverage | Expanded extract (2026-12-13) |
+| --- | --- |
+| Projected area | 4,131,150 m² |
+| Marine area delineated by the mapped coastline | 651,303 m² (one polygon) |
+| Clipped building footprints | 5,974 (5,712 OpenStreetMap, 262 Overture Maps) |
+| Building height sources | 5,966 estimated, 7 estimated from mapped floors, 1 mapped |
+| Overture reconciliation | 5,971 candidates, 5,705 matched to OSM, 0 suppressed for overlap |
+| Road and path segments | 880, all with estimated widths |
+| Mapped areas | 9 parks, 5 grass areas, 5 woods, 1 pedestrian area, 1 pier, 5 inland water features |
+| Copernicus grid | 97 × 75 samples, 25 m spacing, 0–107.35 m above EGM2008 |
+
+The scene origin stays at 29.1540°E, 40.4310°N for both terrain and vectors. See [Coordinate system](docs/ARCHITECTURE.md#3-coordinate-system).
+
+### First extract (2026-12-08)
 
 | Item | Value |
 | --- | --- |
@@ -18,6 +35,8 @@ Reviewed 2026-12-08 from the pipeline code, the processed files (`public/data/*.
 Coordinates are rounded to 0.01 m, which is irrelevant next to the real horizontal error (OSM digitisation, typically a few metres).
 
 ## 2. Sources
+
+Snapshot dates, feature counts and measurements in this section refer to the first extract.
 
 ### 2.1 OpenStreetMap (primary vector source)
 
@@ -49,6 +68,8 @@ DM Sans and Instrument Serif (SIL OFL, licence files in `public/fonts/`), Lucide
 
 ## 3. Lineage: real, estimated or procedural
 
+Counts and statistics in this table refer to the first extract.
+
 | Element | Status | Detail |
 | --- | --- | --- |
 | Building footprints (1,808 records) | **Real (mapped)** | 1,781 OSM, 27 Overture/Microsoft ML. Quality = OSM digitisation. 10 footprints are < 4 m² and 27 OSM footprints < 10 m² (sheds or clipping slivers; e.g. `r18998059` is a 13 m² triangle left by clipping at the SE edge). |
@@ -61,16 +82,16 @@ DM Sans and Instrument Serif (SIL OFL, licence files in `public/fonts/`), Lucide
 | Street centrelines | **Real (mapped)** | 219 segments, 22.25 km, OSM geometry clipped to the bbox. |
 | Street widths | **Estimated (100 %)** | Class defaults (`WIDTHS` in `pipeline/vectors.py`, project estimates, not surveyed): primary 11, secondary 9, tertiary 7, residential 4.5, service 3.8, living_street 3.5, pedestrian 4, cycleway 2.5, footway 2, steps 1.6, path 1.5 m; `*_link` is 65 % of its parent class (at least 4 m); anything else 5.2 m. Each estimated width is then capped by building clearance: the smallest distance from the centreline (sampled every about 2 m) to any footprint, minus 0.2 m, with the 10 % shoulder per side included, rounded down to 0.1 m, never above the default. Floors: 4.5 m for primary, secondary, tertiary, trunk and motorway; 2.5 m for pedestrian (estimate, so it never falls below a footway); 1.2 m for other paths; 2.0 m for everything else. Mapped `width` tags are never capped (none exist in the extract). Result (*computed*): residential median 2.1 m, secondary 9, tertiary 6.8; where a footprint sits within about 1 m of a centreline the floor wins and a small overlap remains (`scripts/road_building_overlap.py`). 65 of 134 residential segments sit at the 2.0 m floor and 18 at the 4.5 m default, so the 2.1 m median is mostly the floor. It may reflect footprint-to-centreline misregistration or dense frontage; this is unverified and needs a visual check. Capped residential (2.1 m) and living_street (2.4 m, below its 3.5 m default) end up narrower than service (3.8 m, uncapped). |
 | Road surface, kerbs, sidewalks, markings, promenade | **Procedural** | Asphalt tone by class, paler paving for pedestrian ways; the shoulder band on both sides, `min(0.62, 0.1 × width)` m each (`src/mobility.ts`, same ratio as the pipeline clearance cap), becomes a raised sidewalk with a kerb face on main roads ≥ 5 m and other vehicle roads ≥ 4.4 m wide (never wider than the cleared width), a plain flat shoulder otherwise; dashed centre line on main roads ≥ 6 m wide (solid on primary and above); white edge lines on main roads ≥ 6 m; green-painted kerb top on main-road sidewalks. A footway or pedestrian way within 25 m of the coastline is drawn as paved promenade (dark-grey stone slabs or pinkish-beige interlocking pavers chosen per road id, light border band with a red edge line, concrete sea wall where the coast is within 9 m, instanced rock breakwater blocks, and instanced double-arm lamps, benches, closed umbrellas and green-roofed kiosks at seeded estimated spots along the path). The look follows owner-supplied reference photographs, used for appearance only. None of this is mapped. Bridges and culverts are drawn draped on the terrain. |
-| Coastline / sea polygon | **Real (mapped), coarse** | From 5 OSM coastline ways; a 38-vertex polygon. The sea plane at a constant 0.32 m is a visual choice. |
+| Coastline / sea polygon | **Real (mapped), coarse** | From 5 OSM coastline ways; a 38-vertex polygon. The sea plane at a constant 0.32 m is a visual choice. Water colours use distance from the mapped coast as a proxy for depth. Ripples, reflections and shoreline foam are simulated. |
 | Parks, grass, pedestrian zone, pier | **Real (mapped)** | 5 parks, 1 grass (21.5k m² together), 1 pedestrian area, 1 pier (2,101 m²). Draped at +0.18 m (pier at least 1.2 m). |
 | Mosque footprints and names | **Real (mapped)** | Six OSM `place_of_worship` + `religion=muslim` buildings (3 named in `name`: Emetullah Hatun Cami, Asım Kocabıyık Camii, Balık Pazarı Yeni Cami); the footprint is the same OSM polygon as any building, its height is still estimated. |
 | Mosque domes and minarets | **Estimated** | Drawn on those six footprints only: dome radius from footprint area, one minaret (two above 500 m²) at a footprint corner, 20–27 m tall, dark-brown conical caps. Position, count, size and shape are not surveyed. |
 | Saat Kulesi (clock tower) | **Mapped position, estimated detail** | OSM node `n11278530111` (`historic=memorial`; vectors.json has no point features, so it is placed from its lat/lon 40.4318172, 29.1553894 with the project projection: x 115.65, z −93.59). The owner's reference photographs show it is a clock tower, so it is modelled as one: ~13 m tall (estimated), white shaft with blue stripes, clock faces, anchor finial, round planter with red/yellow flowers. Shape and size are estimates, used for appearance only. |
 | Pier deck detail | **Estimated** | The pier outline (`w77362926`) is mapped; plank texture, fascia, piles and railings are generated, not surveyed. |
-| Not modelled | n/a | Ulu Cami, Orhan Gazi Camii, Atatürk monument and Zeytin Müzesi are not in the OSM extract. A distant mountain-ridge backdrop is not drawn (the scene is a cut-out block). Kapalı Çarşı (`w1378077445`): the OSM way carries `name=Kapalı Çarşı` in the extract (`public/data/vectors.json`); its footprint and height are mapped, and its flat roof with barrel-vault ribs is estimated (see the market row below). |
-| Square buildings and furniture (İskele / Saat Kulesi) | **Estimated** | Footprints and heights of the buildings stay as mapped (OSM / Overture); wall and roof colours, facade styles, sign bands and the shopping centre's glass wall and frame top are art direction. Round bed, basin, dolphins, kerb, lamps, minibuses, parked cars, planters, railing, kiosk, pines, plane trees and olives are generated and hand-placed (some offset from mapped roads). Informed only by owner-supplied reference photographs, appearance only; no exact match is claimed. No extra web sources were used. |
-| Balık Pazarı / old market lanes (Şht. İdris Büyükdönmez Cd., Avukat Özgür Aksoy Cd., Kapalı Çarşı) | **Estimated** | Footprints, heights and the mapped lanes stay as mapped (OSM / Overture). About 33 buildings get estimated art direction (timber-frame houses, timber-clad oriel blocks, pink-grey blocks, one blank gable wall with a generic abstract mural panel, the salmon-walled domed look of Balık Pazarı Camii `w1378080523`, the estimated vaulted flat roof of the covered market, identified by its OSM name), picked by geometry, not matched to real buildings. Diamond two-tone paving, cobbled lane tone, cafe tables, pavilions, plane trees, planters, scooters, parked cars, hoarding and awnings are generated and hand-placed; sign bands and panels are blank (no names, logos or text). Informed only by owner-supplied reference photographs, appearance only; no exact match is claimed. No extra web sources were used. |
-| Waterfront pier and quay (Atatürk Kordonu / Dr. Ziya Kaya Blv. / İskele Cd.) | **Estimated** | The pier outline (`w77362926`), quay footways, the Kordonu road and building footprints / heights stay as mapped (OSM / Overture). The pier hall, kiosk, lamps, benches, bollards, moored ferry and small boats, rock armour, quay paving, cafe kiosks, parked cars and the facade colours, roofs, awnings and balconies of ~22 waterfront apartment blocks are art direction from owner-supplied reference photographs, appearance only; no exact matches claimed. Generated in `src/waterfront.ts`; context listing `scripts/waterfront_context.py` (reads the vectors, writes nothing). |
+| Not modelled | n/a | Ulu Cami, Orhan Gazi Camii, Atatürk monument and Zeytin Müzesi are not in the OSM extract. A distant mountain-ridge backdrop is not drawn (the scene is a cut-out block). Kapalı Çarşı (`w1378077445`): the OSM way carries `name=Kapalı Çarşı` in the extract (`public/data/vectors.json`); its footprint is mapped, its height is estimated and its flat roof with barrel-vault ribs is estimated (see the market row below). |
+| Square buildings and furniture (İskele / Saat Kulesi) | **Estimated** | Buildings use mapped footprints and the extract’s estimated heights. Wall and roof colours, facade styles, sign bands and the shopping centre's glass wall and frame top are art direction. Round bed, basin, dolphins, kerb, lamps, minibuses, parked cars, planters, railing, kiosk, pines, plane trees and olives are generated and hand-placed (some offset from mapped roads). Informed only by owner-supplied reference photographs, appearance only; no exact match is claimed. No extra web sources were used. |
+| Balık Pazarı / old market lanes (Şht. İdris Büyükdönmez Cd., Avukat Özgür Aksoy Cd., Kapalı Çarşı) | **Estimated** | Buildings use mapped footprints and the extract’s estimated heights. The lanes use mapped centrelines. About 33 buildings get estimated art direction (timber-frame houses, timber-clad oriel blocks, pink-grey blocks, one blank gable wall with a generic abstract mural panel, the salmon-walled domed look of Balık Pazarı Camii `w1378080523`, the estimated vaulted flat roof of the covered market, identified by its OSM name), picked by geometry, not matched to real buildings. Diamond two-tone paving, cobbled lane tone, cafe tables, pavilions, plane trees, planters, scooters, parked cars, hoarding and awnings are generated and hand-placed; sign bands and panels are blank (no names, logos or text). Informed only by owner-supplied reference photographs, appearance only; no exact match is claimed. No extra web sources were used. |
+| Waterfront pier and quay (Atatürk Kordonu / Dr. Ziya Kaya Blv. / İskele Cd.) | **Estimated** | The pier outline (`w77362926`), quay and road centrelines, and building footprints come from mapped geometry. Building heights come from the extract’s estimates. The pier hall, kiosk, lamps, benches, bollards, moored ferry and small boats, rock armour, quay and plaza paving, raised beds of olives and shrubs with water-facing seating, cafe kiosks, parked cars and the facade colours, roofs, awnings and balconies of ~22 waterfront apartment blocks are art direction from owner-supplied reference photographs, appearance only; no exact matches claimed. Lamp halos and pools on the quay, pier and plaza are simulated at dusk and at night. Generated in `src/waterfront.ts` and `src/quay-lights.ts`. See the context listing `scripts/waterfront_context.py` (reads the vectors, writes nothing). |
 | Appearance references | n/a | Owner-supplied reference photographs, used for appearance only (not data, not in the repository). |
 | Inland water (2 polygons) | **Real (mapped)** | Flat colour, not animated. Waterways (canal, ditch) are not drawn. |
 | Terrain | **Measured, coarse** | 25 m grid from a DSM. Contains building and canopy bias; flat zero over the sea; interpolated across the coastline. |
@@ -81,6 +102,8 @@ DM Sans and Instrument Serif (SIL OFL, licence files in `public/fonts/`), Lucide
 | Sky, water look, lighting colours | **Art direction** | Hand-picked colours. |
 
 ## 4. Known data limitations
+
+Counts and dates in this section refer to the first extract.
 
 1. Heights are the main weakness: no building has a real height. Anything height-dependent (skyline, shadows, view corridors) is illustrative only.
 2. DSM terrain mixes in building and tree height; coastal cells are biased by interpolation between sea (0 m) and land. Building bases are taken at the footprint centroid.
@@ -93,7 +116,7 @@ DM Sans and Instrument Serif (SIL OFL, licence files in `public/fonts/`), Lucide
 ## 5. Reproducibility
 
 - Inputs: `data/raw/vectors/*.osm|geojson`, `data/raw/dem/N40E029.tif`. Processing: `pipeline/*.py` with pinned `requirements.txt` (`numpy 2.5.5`, `overturemaps 2.1.1`, `pyproj 3.8.0`, `rasterio 1.5.2`, `shapely 2.2.0`).
-- Outputs: `public/data/vectors.json` (`meta.retrieved = 2026-12-08`) and `public/data/terrain.json` (`processedUTC = 2026-12-08T16:24Z`, tile hash recorded). `dist/data/*` and `.cache/verified-vectors.json` are identical copies (*computed* by byte comparison).
+- Outputs: `public/data/vectors.json` records the processing date in `meta.retrieved`. `public/data/terrain.json` records its processing timestamp and source tile hash.
 - `prepare.py --verify-only` checks bbox/CRS match, a finite grid, terrain covering vectors, unique IDs, valid polygons inside the extent and provenance fields. It does **not** check accuracy.
 - `data/raw/` is git-ignored and not archived (open decision O11).
 - Not recorded anywhere: the OSM changeset or timestamp of the snapshot beyond the retrieval date, and checksums of the OSM and Overture raw files.
