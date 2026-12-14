@@ -649,14 +649,19 @@ export function streets(
 export function boats(v: Vectors) {
   const group = new T.Group(),
     rng = random(1144);
-  const fleet: {
+  const turn = 2 * Math.PI;
+  type Route = {
     p: Point;
+    along: number;
+    across: number;
+    dx: number;
+    dz: number;
     phase: number;
-    radius: number;
+    period: number;
+    samples: Point[];
     clearance: number;
-    scale: number;
-    blueRoof: boolean;
-  }[] = [];
+  };
+  const fleet: { route: Route; scale: number; blueRoof: boolean }[] = [];
   const hullShape = new T.Shape();
   hullShape.moveTo(-1.32, -3.6);
   hullShape.lineTo(1.32, -3.6);
@@ -690,20 +695,80 @@ export function boats(v: Vectors) {
         return Math.hypot(x - ax - dx * t, z - az - dz * t) > clearance;
       }),
     );
+  // Fixed sampling plus a conservative arc-length margin covers the continuous swept hull.
+  const sampleCount = 64;
+  const route = (
+    p: Point, along: number, across: number, angle: number, phase: number, period: number, radius: number,
+  ): Route => {
+    const dx = Math.cos(angle), dz = Math.sin(angle);
+    return {
+      p, along, across, dx, dz, phase, period,
+      samples: Array.from({ length: sampleCount }, (_, i): Point => {
+        const a = turn * i / sampleCount;
+        return [
+          p[0] + dx * along * Math.cos(a) - dz * across * Math.sin(a),
+          p[1] + dz * along * Math.cos(a) + dx * across * Math.sin(a),
+        ];
+      }),
+      clearance: radius + along * Math.PI / sampleCount,
+    };
+  };
+  // The moored craft and pier armour are contained in a 10 m margin around the mapped outline.
+  const fits = (r: Route, area: Area) => r.samples.every((p) =>
+    contains(p, area.rings) && clearsEdges(p, area.rings, r.clearance) &&
+    piers.every((a) => !contains(p, a.rings) && clearsEdges(p, a.rings, r.clearance + 10)),
+  );
+  const separated = (a: Route, b: Route) => {
+    if (length(a.p, b.p) > a.along + b.along + a.clearance + b.clearance) return true;
+    return a.samples.every((p) => b.samples.every((q) => length(p, q) > a.clearance + b.clearance));
+  };
+
+  // The miniature ferry swings around in the basin beside the outer half of the pier.
+  // Reserve its route first so small craft never enter its turning or approach lane.
+  const ferryPier = piers.find((a) => a.id.split("/")[0] === "w77362926") ?? piers[0];
+  const ferryScale = 3;
+  let ferryRoute: Route | undefined;
+  if (ferryPier) {
+    const ring = ferryPier.rings[0];
+    let edge = 0;
+    for (let i = 1; i < ring.length; i++)
+      if (length(ring[i], ring[(i + 1) % ring.length]) > length(ring[edge], ring[(edge + 1) % ring.length])) edge = i;
+    const [ax, az] = ring[edge], [bx, bz] = ring[(edge + 1) % ring.length];
+    const normal = Math.atan2(bz - az, bx - ax) + Math.PI / 2;
+    search: for (const frac of [0.5, 0.7, 0.3])
+      for (const side of [0, Math.PI])
+        for (const offset of [0, -0.35, 0.35, -0.7, 0.7, -1.05, 1.05]) {
+          const angle = normal + side + offset;
+          const along = 76, across = 40, standOff = 35;
+          const r = route([
+            ax + (bx - ax) * frac + (along + standOff) * Math.cos(angle),
+            az + (bz - az) * frac + (along + standOff) * Math.sin(angle),
+          ], along, across, angle, Math.PI - 0.62, 145, ferryScale * hullRadius);
+          if (v.water.some((area) => fits(r, area))) {
+            ferryRoute = r;
+            break search;
+          }
+        }
+  }
+
+  const coastDistance = coastline(v.water, v.bounds);
   for (const area of v.water) {
     const [x0, z0, x1, z1] = bounds(area.rings[0]);
     const desired = Math.min(12, Math.round(((x1 - x0) * (z1 - z0)) / 17500));
-    for (let k = 0, made = 0; k < 400 && made < desired; k++) {
+    for (let k = 0, made = 0; k < 500 && made < desired; k++) {
       const p: Point = [x0 + rng() * (x1 - x0), z0 + rng() * (z1 - z0)];
-      const phase = rng() * Math.PI * 2,
-        radius = 9 + rng() * 9,
-        scale = 0.8 + rng() * 0.8,
-        clearance = radius + scale * hullRadius;
-      // Reserve the whole swept disk. Leave 10 m beside the pier for its moored vessels.
-      if (!contains(p, area.rings) || !clearsEdges(p, area.rings, clearance)) continue;
-      if (piers.some((a) => contains(p, a.rings) || !clearsEdges(p, a.rings, clearance + 10))) continue;
-      if (fleet.some((b) => length(b.p, p) <= b.clearance + clearance)) continue;
-      fleet.push({ p, phase, radius, clearance, scale, blueRoof: rng() > 0.55 });
+      if (!contains(p, area.rings)) continue;
+      const [x, z] = p;
+      // Orient the long part of the loop along the local shoreline.
+      const slopeX = coastDistance(x + 3, z) - coastDistance(x - 3, z);
+      const slopeZ = coastDistance(x, z + 3) - coastDistance(x, z - 3);
+      const angle = Math.atan2(slopeZ, slopeX) + Math.PI / 2;
+      const scale = 0.8 + rng() * 0.8;
+      const r = route(p, 32 + rng() * 27, 12 + rng() * 6, Number.isFinite(angle) ? angle : Math.PI / 2,
+        rng() * turn, 118, scale * hullRadius);
+      if (!fits(r, area) || (ferryRoute && !separated(r, ferryRoute))) continue;
+      if (fleet.some((b) => !separated(r, b.route))) continue;
+      fleet.push({ route: r, scale, blueRoof: rng() > 0.55 });
       made++;
     }
   }
@@ -724,8 +789,11 @@ export function boats(v: Vectors) {
     roofs.setColorAt(i, b.blueRoof ? blue : white);
     // Both superstructure parts fit inside the hull's radius around the boat origin.
     const yReach = b.scale * hullRadius;
-    sweptBounds.expandByPoint(corner.set(b.p[0] - b.clearance, 0.28 - yReach, b.p[1] - b.clearance));
-    sweptBounds.expandByPoint(corner.set(b.p[0] + b.clearance, 0.42 + yReach, b.p[1] + b.clearance));
+    for (const [x, z] of b.route.samples) {
+      const pad = b.route.clearance;
+      sweptBounds.expandByPoint(corner.set(x - pad, 0.28 - yReach, z - pad));
+      sweptBounds.expandByPoint(corner.set(x + pad, 0.42 + yReach, z + pad));
+    }
   }
   if (fleet.length) {
     // Fixed bounds cover the entire orbit and bob, even when a boat starts offscreen.
@@ -736,22 +804,49 @@ export function boats(v: Vectors) {
       group.add(part);
     }
   }
+  const ferry = ferryRoute && new T.Mesh(
+    furniture([
+      [hull.clone().scale(3, 0.95, 3), "#236171", 0, 0, 0],
+      [hull.clone().scale(2.97, 1.15, 2.98), "#f5f0e4", 0, 0.6, 0],
+      [box(6.5, 2.4, 15), "#f5f0e4", 0, 2, 1],
+      [box(6.55, 0.9, 14), "#38505f", 0, 2.4, 1],
+      [box(6.9, 0.25, 16), "#236171", 0, 3.25, 1],
+      [box(4.6, 2, 8), "#f5f0e4", 0, 4.25, 1],
+      [box(4.65, 0.8, 8.05), "#38505f", 0, 4.5, 1],
+      [box(5.1, 0.2, 8.6), "#f5f0e4", 0, 5.35, 1],
+      [cyl(0.68, 0.8, 1.75), "#ce6343", 0, 6.15, 4.1],
+    ]),
+    new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.76 }),
+  );
+  if (ferry) {
+    ferry.name = "passenger ferry (simulated)";
+    group.add(ferry);
+  }
+
+  function place(object: T.Object3D, r: Route, time: number, scale: number) {
+    const phase = (time % r.period) / r.period * turn + r.phase;
+    const u = Math.cos(phase), w = Math.sin(phase);
+    const along = r.along * u, across = r.across * w;
+    object.position.set(
+      r.p[0] + r.dx * along - r.dz * across,
+      0.35 + Math.sin(time * 0.9 + r.phase) * 0.07,
+      r.p[1] + r.dz * along + r.dx * across,
+    );
+    const du = -r.along * w, dw = r.across * u;
+    const dx = r.dx * du - r.dz * dw, dz = r.dz * du + r.dx * dw;
+    // Extrusion rotates the pointed bow to local -Z.
+    object.rotation.set(0, Math.atan2(-dx, -dz), Math.sin(time * 0.7 + r.phase) * 0.024, "YXZ");
+    object.scale.setScalar(scale);
+  }
   const update = (time: number) => {
     for (let i = 0; i < fleet.length; i++) {
       const b = fleet[i];
-      const phase = time * 0.038 + b.phase;
-      pose.position.set(
-        b.p[0] + Math.cos(phase) * b.radius,
-        0.35 + Math.sin(time * 0.9 + b.phase) * 0.07,
-        b.p[1] + Math.sin(phase) * b.radius,
-      );
-      // Extrusion rotates the pointed bow to local -Z. Align it with the orbit tangent.
-      pose.rotation.set(0, Math.PI - phase, Math.sin(time * 0.7 + b.phase) * 0.024);
-      pose.scale.setScalar(b.scale);
+      place(pose, b.route, time, b.scale);
       pose.updateMatrix();
       for (let j = 0; j < parts.length; j++) parts[j].setMatrixAt(i, pose.matrix);
     }
     for (let j = 0; j < parts.length; j++) parts[j].instanceMatrix.needsUpdate = true;
+    if (ferry && ferryRoute) place(ferry, ferryRoute, time, 1);
   };
   update(0);
   return { group, update };

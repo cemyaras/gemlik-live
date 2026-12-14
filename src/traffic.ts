@@ -1,7 +1,7 @@
 import * as T from "three";
 import type { Height, Point, Road } from "./geography";
-import { random } from "./geography";
-import { isTunnel, roadPath } from "./bridges";
+import { hash, random } from "./geography";
+import { isBridge, isTunnel, roadPath } from "./bridges";
 import type { RoadProfiles } from "./bridges";
 
 const BODY_WIDTH = 1.7;
@@ -11,28 +11,42 @@ export const footpathKinds = new Set([
 ]);
 
 type Direction = 1 | -1;
+type TrafficRoad = Road & { access?: string; junction?: string };
+type Way = {
+  road: TrafficRoad;
+  path: Point[];
+  total: number;
+  routes: Route[];
+};
 type Route = {
-  roadId: string;
   path: Point[];
   distances: number[];
   yaw: number[];
   total: number;
+  offset: number;
+  profile: ReturnType<RoadProfiles["get"]>;
   carScale: number;
   laneOffset: number;
-  oneWay: Road["oneway"];
-  next: Partial<Record<Direction, Junction>>;
+  ends: [boolean, boolean];
+  edges: Partial<Record<Direction, Edge>>;
 };
-type Entry = { route: Route; chainage: number; direction: Direction; yaw: number };
-type Junction = Entry & { turnYaw: number; scale: number };
+type Edge = { route: Route; direction: Direction; exits: Turn[]; weight: number };
+type Turn = { edge: Edge; yaw: number; scale: number; weight: number };
 const angleDelta = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const pointKey = ([x, z]: Point) => `${x},${z}`;
 const heading = (route: Route, segment: number, direction: Direction) =>
   route.yaw[segment] + (direction < 0 ? Math.PI : 0);
-const allowsForward = (oneWay: Road["oneway"]) => oneWay !== "-1";
-const allowsReverse = (oneWay: Road["oneway"]) => oneWay !== true && oneWay !== "yes" && oneWay !== "1";
 
-function makeRoute(road: Road): Route {
-  const path = roadPath(road.path);
+function isDriveable(road: TrafficRoad) {
+  return !isTunnel(road) && road.width >= BODY_WIDTH * MIN_CAR_SCALE &&
+    !footpathKinds.has(road.kind) && !["construction", "proposed", "raceway", "platform"].includes(road.kind) &&
+    ["yes", "permissive", "designated"].includes(road.access ?? "yes") &&
+    !["alternating", "reversible"].includes(String(road.oneway));
+}
+
+function makeRoute(way: Way, first: number, last: number, profiles?: RoadProfiles) {
+  const { road } = way;
+  const path = way.path.slice(first, last + 1);
   const distances = [0], yaw: number[] = [];
   for (let i = 1; i < path.length; i++) {
     const dx = path[i][0] - path[i - 1][0], dz = path[i][1] - path[i - 1][1];
@@ -41,45 +55,97 @@ function makeRoute(road: Road): Route {
   }
   const carScale = Math.min(1, Math.max(MIN_CAR_SCALE, road.width / 2.4));
   const edgeClearance = Math.max(0, (road.width - BODY_WIDTH * carScale) / 2);
-  return {
-    roadId: road.id, path, distances, yaw, total: distances[distances.length - 1], carScale,
+  const route: Route = {
+    path, distances, yaw, total: distances[distances.length - 1], offset: way.total,
+    profile: profiles?.get(road.id), carScale,
     laneOffset: Math.min(1.55, road.width * 0.19, edgeClearance),
-    oneWay: road.oneway, next: {},
+    ends: [first === 0, last === way.path.length - 1], edges: {},
   };
+  if (road.oneway !== "-1") route.edges[1] = { route, direction: 1, exits: [], weight: 0 };
+  const impliedOneWay = road.oneway === undefined && (road.junction === "roundabout" || road.kind === "motorway");
+  if (!impliedOneWay && road.oneway !== true && road.oneway !== "yes" && road.oneway !== "1")
+    route.edges[-1] = { route, direction: -1, exits: [], weight: 0 };
+  way.routes.push(route);
+  way.total += route.total;
+  return route;
 }
 
-function connectRoutes(routes: Route[]) {
-  const byPoint = new Map<string, Entry[]>();
-  for (const route of routes) {
-    for (let i = 0; i < route.path.length; i++) {
-      const key = pointKey(route.path[i]), entries = byPoint.get(key) ?? [];
-      const chainage = route.distances[i];
-      if (i < route.path.length - 1 && allowsForward(route.oneWay))
-        entries.push({ route, chainage, direction: 1, yaw: heading(route, i, 1) });
-      if (i > 0 && allowsReverse(route.oneWay))
-        entries.push({ route, chainage, direction: -1, yaw: heading(route, i - 1, -1) });
-      byPoint.set(key, entries);
+function lift(route: Route, distance: number) {
+  return route.profile?.sample(route.offset + distance) ?? 0;
+}
+
+export function buildTrafficGraph(roads: TrafficRoad[], profiles?: RoadProfiles) {
+  const ways: Way[] = roads.filter(isDriveable).map((road) => ({
+    road, path: roadPath(road.path), total: 0, routes: [],
+  })).filter((way) => way.path.length > 1);
+  const vertexCounts = new Map<string, number>();
+  for (const { path } of ways) {
+    for (const point of path) {
+      const key = pointKey(point);
+      vertexCounts.set(key, (vertexCounts.get(key) ?? 0) + 1);
     }
   }
-  for (const route of routes) {
-    for (const direction of [1, -1] as const) {
-      if (direction === 1 ? !allowsForward(route.oneWay) : !allowsReverse(route.oneWay)) continue;
-      const end = direction === 1 ? route.path.length - 1 : 0;
-      const yaw = heading(route, direction === 1 ? end - 1 : end, direction);
-      // Continue along a shared vertex when the headings are within 60 degrees.
-      // Sharper turns need an explicit turning path to keep the car inside the junction.
-      let bestAngle = Math.PI / 3;
-      for (const entry of byPoint.get(pointKey(route.path[end])) ?? []) {
-        if (entry.route === route && entry.direction !== direction) continue;
-        const delta = angleDelta(yaw, entry.yaw);
-        if (Math.abs(delta) >= bestAngle) continue;
-        bestAngle = Math.abs(delta);
-        route.next[direction] = {
-          ...entry, turnYaw: yaw + delta / 2, scale: Math.min(route.carScale, entry.route.carScale),
-        };
+
+  type VertexEnd = { way: Way; route: Route; index: 0 | 1 };
+  const junctions = new Map<string, VertexEnd[]>();
+  let segments = 0;
+  for (const way of ways) {
+    let first = 0;
+    for (let last = 1; last < way.path.length; last++) {
+      if (last !== way.path.length - 1 && vertexCounts.get(pointKey(way.path[last])) === 1) continue;
+      const route = makeRoute(way, first, last, profiles);
+      for (const index of [0, 1] as const) {
+        const key = pointKey(way.path[index === 0 ? first : last]);
+        const ends = junctions.get(key) ?? [];
+        ends.push({ way, route, index });
+        junctions.set(key, ends);
+      }
+      segments++;
+      first = last;
+    }
+  }
+
+  let turns = 0, sharpTurns = 0, intersections = 0;
+  for (const ends of junctions.values()) {
+    let connected = false;
+    for (const a of ends) {
+      const edge = a.route.edges[a.index === 0 ? -1 : 1];
+      if (!edge) continue;
+      const incoming = heading(a.route, a.index === 0 ? 0 : a.route.yaw.length - 1, edge.direction);
+      const aBridge = isBridge(a.way.road), aLayer = a.way.road.layer ?? (aBridge ? 1 : 0);
+      for (const b of ends) {
+        if (a === b) continue;
+        const next = b.route.edges[b.index === 0 ? 1 : -1];
+        if (!next) continue;
+        const outgoing = heading(b.route, b.index === 0 ? 0 : b.route.yaw.length - 1, next.direction);
+        const angle = angleDelta(incoming, outgoing), bend = Math.abs(angle);
+        if (bend > 3 * Math.PI / 4) continue;
+        const bBridge = isBridge(b.way.road), bLayer = b.way.road.layer ?? (bBridge ? 1 : 0);
+        // A mapped approach may join the end of a bridge across a layer change.
+        // Crossings through the interior of different grades cannot form turns.
+        if ((aLayer !== bLayer || aBridge !== bBridge) &&
+          !(aBridge !== bBridge && a.route.ends[a.index] && b.route.ends[b.index] && bend < Math.PI / 3)) continue;
+        if (Math.abs(lift(a.route, a.index ? a.route.total : 0) -
+          lift(b.route, b.index ? b.route.total : 0)) > 0.001) continue;
+        edge.weight += 1 - bend / Math.PI;
+        edge.exits.push({
+          edge: next, yaw: incoming + angle / 2, scale: Math.min(a.route.carScale, b.route.carScale),
+          weight: edge.weight,
+        });
+        turns++;
+        if (bend >= Math.PI / 3) sharpTurns++;
+        if (a.way !== b.way) connected = true;
       }
     }
+    if (connected) intersections++;
   }
+  return { ways, stats: { roads: ways.length, segments, intersections, turns, sharpTurns } };
+}
+
+function chooseTurn(edge: Edge, rng: () => number) {
+  const choice = rng() * edge.weight;
+  for (let i = 0; i < edge.exits.length; i++)
+    if (choice < edge.exits[i].weight) return edge.exits[i];
 }
 
 function carMaterial(material: T.MeshStandardMaterial, night?: { value: number }) {
@@ -123,22 +189,22 @@ function carMaterial(material: T.MeshStandardMaterial, night?: { value: number }
 
 export function traffic(roads: Road[], height: Height, profiles?: RoadProfiles) {
   const group = new T.Group(), rng = random(9231);
-  const routes = roads
-    .filter((r) => !isTunnel(r) && r.width >= BODY_WIDTH * MIN_CAR_SCALE && !footpathKinds.has(r.kind) &&
-      !["construction", "proposed", "raceway", "platform"].includes(r.kind) &&
-      !["private", "no"].includes((r as Road & { access?: string }).access ?? ""))
-    .map(makeRoute)
-    .filter((r) => r.total > 0);
-  connectRoutes(routes);
-  const spawnRoutes = routes.filter((r) => r.total > 38);
-  const count = Math.min(100, Math.round(spawnRoutes.reduce((s, r) => s + r.total, 0) / 115));
-  const cars = Array.from({ length: count }, () => {
-    const route = spawnRoutes[Math.floor(rng() * spawnRoutes.length)];
-    const chainage = rng() * route.total;
+  const { ways } = buildTrafficGraph(roads, profiles);
+  const spawnWays = ways.filter((way) => way.total > 38);
+  const count = Math.min(100, Math.round(spawnWays.reduce((sum, way) => sum + way.total, 0) / 115));
+  const cars = Array.from({ length: count }, (_, i) => {
+    const way = spawnWays[Math.floor(rng() * spawnWays.length)];
+    const position = rng() * way.total;
     const speed = 3.2 + 4 * rng();
-    const direction: Direction = !allowsForward(route.oneWay) ? -1
-      : !allowsReverse(route.oneWay) || rng() > 0.5 ? 1 : -1;
-    return { route, chainage, speed, direction, entry: undefined as Junction | undefined };
+    const route = way.routes.find((r) => position < r.offset + r.total) ?? way.routes[way.routes.length - 1];
+    const forward = route.edges[1], reverse = route.edges[-1];
+    const edge = reverse && (!forward || rng() <= 0.5) ? reverse : forward!;
+    const turns = random(hash(`${way.road.id}:traffic:${i}`));
+    const start = edge.direction === 1 ? way.routes[0] : way.routes[way.routes.length - 1];
+    return {
+      edge, speed, turns, chainage: position - route.offset, restart: start.edges[edge.direction]!,
+      entry: undefined as Turn | undefined, exit: chooseTurn(edge, turns), endFade: 1,
+    };
   });
 
   const night = { value: 0 };
@@ -165,35 +231,40 @@ export function traffic(roads: Road[], height: Height, profiles?: RoadProfiles) 
 
   const obj = new T.Object3D();
   const smoothstep = T.MathUtils.smoothstep;
+  const nightCount = Math.round(count * 0.28);
+  let activity = count;
+  const updateVisibility = () => {
+    for (let i = 0; i < cars.length; i++)
+      visibility.setX(i, cars[i].endFade * T.MathUtils.clamp(activity - i, 0, 1));
+    body.count = glass.count = Math.ceil(activity);
+    visibility.needsUpdate = true;
+  };
+
   const update = (dt: number) => {
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       let remaining = c.speed * dt;
       for (;;) {
-        const endDistance = c.direction === 1 ? c.route.total - c.chainage : c.chainage;
+        const { route, direction } = c.edge;
+        const endDistance = direction === 1 ? route.total - c.chainage : c.chainage;
         if (remaining < endDistance) {
-          c.chainage += c.direction * remaining;
+          c.chainage += direction * remaining;
           break;
         }
         remaining -= endDistance;
-        const next = c.route.next[c.direction];
-        c.entry = next;
-        if (next) {
-          c.route = next.route;
-          c.direction = next.direction;
-          c.chainage = next.chainage;
-        } else {
-          c.chainage = c.direction === 1 ? 0 : c.route.total;
-        }
+        c.entry = c.exit;
+        c.edge = c.entry?.edge ?? c.restart;
+        c.chainage = c.edge.direction === 1 ? 0 : c.edge.route.total;
+        c.exit = chooseTurn(c.edge, c.turns);
       }
 
-      const { route, direction, chainage, entry } = c;
+      const { route, direction } = c.edge;
+      const { chainage, entry, exit } = c;
       const endDistance = direction === 1 ? route.total - chainage : chainage;
-      const startDistance = entry ? Math.abs(chainage - entry.chainage) : route.total - endDistance;
-      const exit = route.next[direction];
+      const startDistance = route.total - endDistance;
       const fadeDistance = Math.min(9, route.total / 3);
-      visibility.setX(i, (entry ? 1 : smoothstep(startDistance, 0, fadeDistance)) *
-        (exit ? 1 : smoothstep(endDistance, 0, fadeDistance)));
+      c.endFade = (entry ? 1 : smoothstep(startDistance, 0, fadeDistance)) *
+        (exit ? 1 : smoothstep(endDistance, 0, fadeDistance));
 
       let j = 0;
       while (j < route.yaw.length - 1 && route.distances[j + 1] <= chainage) j++;
@@ -218,21 +289,31 @@ export function traffic(roads: Road[], height: Height, profiles?: RoadProfiles) 
         const t = smoothstep(Math.min(startDistance, endDistance), 0, junctionDistance);
         lane *= t;
         scale = T.MathUtils.lerp(junction.scale, scale, t);
-        yaw += angleDelta(yaw, junction.turnYaw) * (1 - t);
+        yaw += angleDelta(yaw, junction.yaw) * (1 - t);
       }
       const x = a[0] + f * (b[0] - a[0]) - Math.cos(yaw) * lane;
       const z = a[1] + f * (b[1] - a[1]) + Math.sin(yaw) * lane;
       obj.rotation.y = yaw;
       obj.scale.set(scale, 1, 1);
-      obj.position.set(x, height(x, z) + (profiles?.get(route.roadId)?.sample(chainage) ?? 0) + 1.14, z);
+      obj.position.set(x, height(x, z) + lift(route, chainage) + 1.14, z);
       obj.updateMatrix();
       body.setMatrixAt(i, obj.matrix);
       obj.position.y += 0.61;
       obj.updateMatrix();
       glass.setMatrixAt(i, obj.matrix);
     }
-    body.instanceMatrix.needsUpdate = glass.instanceMatrix.needsUpdate = visibility.needsUpdate = true;
+    body.instanceMatrix.needsUpdate = glass.instanceMatrix.needsUpdate = true;
+    updateVisibility();
   };
   update(0);
-  return { group, update, setDaylight(daylight: number) { night.value = 1 - daylight; } };
+  return {
+    group, update,
+    setDaylight(daylight: number) { night.value = 1 - daylight; },
+    setHour(hour: number) {
+      const h = ((hour % 24) + 24) % 24;
+      const daytimeTraffic = smoothstep(h, 5, 9) * (1 - smoothstep(h, 18, 23));
+      activity = nightCount + (count - nightCount) * daytimeTraffic;
+      updateVisibility();
+    },
+  };
 }

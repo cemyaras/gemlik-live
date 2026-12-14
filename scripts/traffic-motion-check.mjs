@@ -1,19 +1,25 @@
 // Run with node --test scripts/traffic-motion-check.mjs.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Matrix4 } from "three";
 
 const { outputFiles } = await build({
-  entryPoints: [fileURLToPath(new URL("../src/traffic.ts", import.meta.url))],
+  stdin: {
+    contents: `export { buildTrafficGraph, traffic } from "./src/traffic";
+      export { buildRoadProfiles } from "./src/bridges";
+      export { getHeight } from "./src/geography";`,
+    resolveDir: fileURLToPath(new URL("..", import.meta.url)),
+  },
   bundle: true,
   format: "esm",
   platform: "node",
   write: false,
 });
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`;
-const { traffic } = await import(moduleUrl);
+const { buildRoadProfiles, buildTrafficGraph, getHeight, traffic } = await import(moduleUrl);
 
 const road = (id, path, oneway = "yes", width = 5) => ({ id, kind: "residential", path, oneway, width });
 const main = road("main", [[0, 0], [115, 0]]);
@@ -100,4 +106,88 @@ test("headlights follow daylight on the body material without extra draw calls",
   assert.equal(shader.uniforms.uNight.value, 0.4);
   model.setDaylight(1);
   assert.equal(shader.uniforms.uNight.value, 0);
+});
+
+test("cars take a right-angle turn without position, yaw or visibility jumps", () => {
+  const { trace } = simulate([main, road("turn", [[115, 0], [115, 24]])]);
+  const samples = trace((car) => car.z > 8);
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1], b = samples[i];
+    assert.ok(Math.hypot(b.x - a.x, b.z - a.z) < 0.12, "Position changes smoothly");
+    assert.ok(Math.hypot(b.dx - a.dx, b.dz - a.dz) < 0.045, "Heading changes smoothly");
+    assert.equal(b.visibility, 1);
+  }
+  assert.ok(samples.at(-1).dz > 0.99);
+});
+
+test("both directions of an interior junction follow OSM one-way and access tags", () => {
+  const from = road("from", [[0, 0], [40, 0], [80, 0]]);
+  const legal = road("legal", [[40, 30], [40, 0]], "-1");
+  const noEntry = road("noEntry", [[40, -30], [40, 0]], "yes");
+  const privateWay = { ...road("private", [[40, 0], [70, 30]]), access: "private" };
+  const { ways } = buildTrafficGraph([from, legal, noEntry, privateWay]);
+  const [approach, onward] = ways[0].routes;
+  assert.deepEqual(approach.path, [[0, 0], [40, 0]]);
+  assert.equal(approach.edges[-1], undefined);
+  assert.deepEqual(approach.edges[1].exits.map((turn) => turn.edge),
+    [onward.edges[1], ways[1].routes[0].edges[-1]]);
+  assert.ok(ways[2].routes[0].edges[1].exits.some((turn) => turn.edge === onward.edges[1]));
+  assert.equal(ways.length, 3);
+});
+
+test("interior crossings stay separated while aligned bridge endpoints meet their approaches", () => {
+  const deck = { ...road("deck", [[0, 0], [40, 0], [80, 0]]), bridge: "yes", layer: 1 };
+  const crossing = road("below", [[40, -50], [40, 0], [40, 50]]);
+  const approach = road("approach", [[80, 0], [110, 6]]);
+  const unshared = road("unshared", [[10, -10], [10, 10]]);
+  const { ways } = buildTrafficGraph([deck, crossing, approach, unshared]);
+  const [deckStart, deckEnd] = ways[0].routes;
+  assert.deepEqual(deckStart.edges[1].exits.map((turn) => turn.edge), [deckEnd.edges[1]]);
+  assert.deepEqual(deckEnd.edges[1].exits.map((turn) => turn.edge), [ways[2].routes[0].edges[1]]);
+  assert.equal(ways[3].routes[0].edges[1].exits.length, 0);
+});
+
+test("Gemlik graph contains connected roads and sharp turns and shows fewer night cars", async (t) => {
+  const load = async (name) => JSON.parse(await readFile(new URL(`../public/data/${name}.json`, import.meta.url)));
+  const [vectors, terrain] = await Promise.all([load("vectors"), load("terrain")]);
+  const height = getHeight(terrain);
+  const profiles = buildRoadProfiles(vectors.roads, vectors.waterways ?? [], height,
+    [...vectors.water, ...vectors.areas.filter((a) => a.kind === "water")]);
+  const { stats } = buildTrafficGraph(vectors.roads, profiles);
+  assert.ok(stats.intersections > 0);
+  assert.ok(stats.sharpTurns > 0);
+  const model = traffic(vectors.roads, height, profiles);
+  const [body, glass] = model.group.children;
+  const { carVisibility } = body.geometry.attributes;
+  const visible = () => [...carVisibility.array].filter((value) => value >= 0.5).length;
+  model.setHour(14);
+  const day = body.count, visibleDay = visible();
+  model.setHour(2);
+  const night = body.count, visibleNight = visible();
+  assert.equal(body.count, glass.count);
+  assert.ok(day > night && night > 0);
+  assert.ok(visibleDay > visibleNight && visibleNight > 0);
+  model.setHour(14);
+  assert.equal(body.count, day);
+  assert.equal(visible(), visibleDay);
+  const current = new Matrix4();
+  const previous = new Float32Array(day * 4);
+  let maxVisibleStep = 0, visibleJumps = 0;
+  for (let frame = 0; frame < 2700; frame++) {
+    if (frame > 0) model.update(1 / 30);
+    for (let i = 0; i < day; i++) {
+      body.getMatrixAt(i, current);
+      const [x, y, z] = current.elements.slice(12, 15);
+      const opacity = carVisibility.getX(i), j = i * 4;
+      if (frame > 0 && opacity >= 1 / 32 && previous[j + 3] >= 1 / 32) {
+        const step = Math.hypot(x - previous[j], y - previous[j + 1], z - previous[j + 2]);
+        maxVisibleStep = Math.max(maxVisibleStep, step);
+        if (step > 2) visibleJumps++;
+      }
+      previous.set([x, y, z, opacity], j);
+    }
+  }
+  t.diagnostic(JSON.stringify({ ...stats, day, night, visibleDay, visibleNight, maxVisibleStep, visibleJumps }));
+  assert.equal(visibleJumps, 0);
+
 });

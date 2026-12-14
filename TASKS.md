@@ -72,9 +72,9 @@ The Orchestrator decides status changes and delegates the edit to Worker, which 
 | P5.4 | BLOCKED | P5 | – | Blocked by O2 (`PROJECT_DECISIONS.md:35`); ROADMAP:78 |
 | P5.5 | BLOCKED | P5 | P2.6 | Blocked by O2 (`PROJECT_DECISIONS.md:35`); ROADMAP:78, :86 |
 | P6.1 | BLOCKED | P6 | – | Blocked by O9 (OPEN, `PROJECT_DECISIONS.md:42`); ROADMAP:92 |
-| P6.2 | TODO | P6 | – | |
-| P6.3 | TODO | P6 | – | |
-| P6.4 | TODO | P6 | – | |
+| P6.2 | IN_PROGRESS | P6 | – | |
+| P6.3 | IN_PROGRESS | P6 | – | |
+| P6.4 | IN_PROGRESS | P6 | – | |
 | P6.5 | TODO | P6 | – | Research and design only; outcome feeds O8 |
 | P6.6 | BLOCKED | P6 | P6.5 | Blocked by O8 (OPEN, `PROJECT_DECISIONS.md:41`); ROADMAP:97 |
 | P7.1 | DONE | P7 | – | Switcher per O7 (OPEN, `PROJECT_DECISIONS.md:40`); not a gate column in ROADMAP; Owner resolved O7 on 2026-12-14. See docs/PROJECT_DECISIONS.md.; Production build passed. Native Chrome verified TR and EN switching, saved selection after reload and no horizontal overflow at 320, 721, 768 and 800 px in either locale. Reviewer APPROVE: .harness/artifacts/PERF-20261214T075722Z/round-2 |

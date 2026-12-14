@@ -10,6 +10,7 @@ import { marketDetails } from "./market";
 import { waterfrontDetails } from "./waterfront";
 import { quayLights } from "./quay-lights";
 import { boats, streets, traffic } from "./mobility";
+import { pedestrians } from "./pedestrians";
 import { bounds, gridConvergence } from "./geography";
 import type { Building } from "./geography";
 import { dataset } from "./dataset";
@@ -107,7 +108,8 @@ export async function createCity(
   build.group.add(quayGlow.mesh);
   land.water.add(waterwayMesh(v.waterways ?? [], waterPolygons, t, land.height));
   const cars = traffic(v.roads, land.height, roadProfiles),
-    fleet = boats(v);
+    fleet = boats(v),
+    walkers = pedestrians(v, land.height, roadProfiles);
   scene.add(
     land.ground,
     land.parks,
@@ -117,6 +119,7 @@ export async function createCity(
     roads,
     cars.group,
     fleet.group,
+    walkers.group,
   );
   const [x0, z0, x1, z1] = v.bounds,
     extent = Math.max(x1 - x0, z1 - z0),
@@ -219,6 +222,7 @@ export async function createCity(
     roads,
     vegetation: trees,
     traffic: cars.group,
+    pedestrians: walkers.group,
     water: land.water,
     boats: fleet.group,
     parks: land.parks,
@@ -333,6 +337,8 @@ export async function createCity(
       .multiplyScalar(0.55 + 0.45 * goldLight + 0.5 * gold);
     land.uniforms.daylight.value = daytime;
     cars.setDaylight(daytime);
+    cars.setHour(hour);
+    walkers.setHour(hour);
     build.walls.emissiveIntensity = 1.25 * (1 - daytime);
     quayGlow.setStrength(1 - T.MathUtils.smoothstep(vertical, -0.13, 0.065));
     if (
@@ -447,9 +453,10 @@ export async function createCity(
     build.roofDetails.visible = camera.zoom > 1.25;
     if (cars.group.visible) cars.update(dt);
     if (fleet.group.visible) fleet.update(elapsed);
+    if (walkers.group.visible) walkers.update(dt);
     land.uniforms.uTime.value = elapsed;
     renderer.render(scene, camera);
-    if (land.water.visible || fleet.group.visible || cars.group.visible) invalidate();
+    if (land.water.visible || fleet.group.visible || cars.group.visible || walkers.group.visible) invalidate();
     prev = frame === undefined ? undefined : now;
   };
   controls.addEventListener("change", invalidate);

@@ -316,7 +316,7 @@ async function runInteractiveSmoke(page, ctx) {
     const frame = () => page.evaluate(() => window.__gemlikRenderInfo().render.frame);
     try {
       await withControls(page, async () => {
-        for (const name of ["Sea & boats", "Road traffic"]) {
+        for (const name of ["Sea & boats", "Road traffic", "Pedestrians"]) {
           layerStates.push([name, (await layer(page, name).getAttribute("aria-checked")) === "true"]);
           await setLayer(page, name, false);
         }
@@ -355,6 +355,7 @@ async function runShadows(page, ctx) {
     await setHour(page, hour); // sun up -> shadows visible (the slider also stops the cycle)
     await setLayer(page, "Sea & boats", false); // sea shader animates; hide for static comparison
     await setLayer(page, "Road traffic", true);
+    await setLayer(page, "Pedestrians", false);
   });
   const clock = await page.locator("#clock").innerText();
   ctx.info.clock = clock;

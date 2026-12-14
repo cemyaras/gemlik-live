@@ -34,6 +34,7 @@ const layerDefs = [
   ["greenSpaces", "#91ac72", ["parks", "vegetation"]],
   ["seaBoats", "#70a8a8", ["water", "boats"]],
   ["traffic", "#c79260", ["traffic"]],
+  ["pedestrians", "#aa6968", ["pedestrians"]],
 ] as const;
 const layerButtons = layerDefs.map(([, color, keys]) => {
   const button = document.createElement("button");
