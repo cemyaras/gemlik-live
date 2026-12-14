@@ -18,6 +18,18 @@ export type Road = {
   width: number;
   name?: string;
   oneway?: string | boolean;
+  bridge?: string;
+  layer?: number;
+  tunnel?: string;
+};
+export type Waterway = {
+  id: string;
+  path: Point[];
+  kind: "stream" | "ditch" | "canal";
+  layer?: number;
+  tunnel?: string;
+  name?: string;
+  width?: number;
 };
 export type Area = { id: string; rings: Rings; kind?: string; name?: string };
 export type Vectors = {
@@ -25,6 +37,14 @@ export type Vectors = {
     areaM2: number;
     seaM2: number;
     heightSources: Record<string, number>;
+    footprintCleanup: {
+      removedBySource: Record<"OpenStreetMap" | "Overture Maps", {
+        degenerate: number;
+        boundarySliver: number;
+        tinyThin: number;
+      }>;
+      overtureSuppressed: number;
+    };
     attribution: string;
     overtureRelease: string;
   };
@@ -33,6 +53,7 @@ export type Vectors = {
   bounds: [number, number, number, number];
   buildings: Building[];
   roads: Road[];
+  waterways: Waterway[];
   areas: Area[];
   water: Area[];
   trees: { point: Point }[];
@@ -178,6 +199,45 @@ export class Triangles {
     mesh.receiveShadow = true;
     return mesh;
   }
+}
+export function clipPolygon(subject: Point[], a: Point, b: Point, sign: number) {
+  const result: Point[] = [];
+  const side = (p: Point) =>
+    sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+  for (let i = 0; i < subject.length; i++) {
+    const p = subject[i],
+      q = subject[(i + 1) % subject.length],
+      dp = side(p),
+      dq = side(q);
+    if (dp >= 0) result.push(p);
+    if (dp * dq < 0) {
+      const t = dp / (dp - dq);
+      result.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+    }
+  }
+  return result;
+}
+// Clip the input triangle to the DEM grid, including the same diagonal as getHeight.
+export function drapeTerrainTriangle(
+  tri: Point[], t: Terrain, height: Height, dst: Triangles, color: THREE.Color, lift: number,
+) {
+  const [xmin, zmin, xmax, zmax] = bounds(tri);
+  const firstCol = Math.max(0, Math.floor((xmin - t.x0) / t.dx));
+  const lastCol = Math.min(t.width - 2, Math.floor((xmax - t.x0) / t.dx));
+  const firstRow = Math.max(0, Math.floor((zmin - t.z0) / t.dz));
+  const lastRow = Math.min(t.height - 2, Math.floor((zmax - t.z0) / t.dz));
+  const vertex = ([x, z]: Point): Vertex => [x, height(x, z) + lift, z];
+  for (let row = firstRow; row <= lastRow; row++)
+    for (let col = firstCol; col <= lastCol; col++) {
+      const x = t.x0 + col * t.dx, z = t.z0 + row * t.dz;
+      const p: Point = [x, z], q: Point = [x + t.dx, z];
+      const r: Point = [x, z + t.dz], s: Point = [x + t.dx, z + t.dz];
+      const cell = clipPolygon(clipPolygon(clipPolygon(clipPolygon(tri, p, r, -1), r, s, -1), s, q, -1), q, p, -1);
+      if (cell.length < 3) continue;
+      for (const half of [clipPolygon(cell, r, q, -1), clipPolygon(cell, q, r, -1)])
+        for (let i = 1; i < half.length - 1; i++)
+          dst.add(vertex(half[0]), vertex(half[i]), vertex(half[i + 1]), color);
+    }
 }
 // Drape polygon interiors as well as their boundaries over the elevation surface.
 export function surface(

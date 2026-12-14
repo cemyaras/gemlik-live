@@ -4,6 +4,10 @@ import type { Area, Building, Road, Vectors, Point, Height } from "./geography";
 import { Triangles, bounds, contains, hash, random } from "./geography";
 import { isMarketLane } from "./market";
 import clockTower from "./clock-tower.json";
+import { footpathKinds } from "./traffic";
+import { isBridge, isTunnel, PROFILE_STEP, roadPath } from "./bridges";
+import type { RoadProfiles } from "./bridges";
+export { traffic } from "./traffic";
 
 // Promenade street furniture templates (estimated look from owner-supplied reference photographs): each is one merged
 // vertex-coloured geometry drawn as one InstancedMesh. Local frame: +z = front, origin on the ground.
@@ -57,16 +61,6 @@ const furnitureGeometry = {
     ]),
 };
 
-const paths = new Set([
-  "footway",
-  "pedestrian",
-  "path",
-  "steps",
-  "bridleway",
-  "cycleway",
-  "corridor",
-  "track",
-]);
 const avenue = new Set([
   "primary",
   "secondary",
@@ -175,6 +169,7 @@ export function streets(
   water: Area[] = [],
   bounds: [number, number, number, number] = [-1e9, -1e9, 1e9, 1e9],
   buildings: Building[] = [],
+  profiles?: RoadProfiles,
 ) {
   const group = new T.Group(),
     surface = new Triangles(),
@@ -196,12 +191,12 @@ export function streets(
       o.updateMatrix();
       list.push(o.matrix.clone());
     };
+  const fascia = new T.Color("#aaa59a"), rail = new T.Color("#747b7b");
   for (const r of roads) {
-    const path = r.path.filter(
-      (v, i, list) => i === 0 || length(v, list[i - 1]) > 0.01,
-    );
+    if (isTunnel(r)) continue;
+    const bridge = isBridge(r), profile = profiles?.get(r.id), path = roadPath(r.path);
     if (path.length < 2) continue;
-    const pedestrian = paths.has(r.kind),
+    const pedestrian = footpathKinds.has(r.kind),
       main = avenue.has(r.kind),
       w = r.width / 2,
       edge = Math.min(0.62, r.width * 0.1); // keep in sync with SHOULDER_RATIO in pipeline/vectors.py
@@ -223,7 +218,7 @@ export function streets(
     const walk = pedestrian && walkway.has(r.kind),
       cobbled = isMarketLane(r), // dark grey setts tone on the old market lanes (estimated, market.ts)
       promenade =
-        walk &&
+        !bridge && walk &&
         r.kind !== "cycleway" &&
         path.some((p) => coast(p[0], p[1]) < PROMENADE_REACH),
       sidewalk =
@@ -305,6 +300,7 @@ export function streets(
       solid =
         r.kind === "primary" || r.kind === "trunk" || r.kind === "motorway",
       roadY = pedestrian ? 0.27 : main ? 0.56 : 0.43;
+    const total = bridge ? path.slice(1).reduce((sum, p, i) => sum + length(path[i], p), 0) : 0;
     let travelled = 0;
     for (let i = 1; i < path.length; i++) {
       const a = path[i - 1],
@@ -312,7 +308,7 @@ export function streets(
         n = normals[i - 1],
         m = normals[i],
         len = length(a, b),
-        steps = Math.ceil(len / 5);
+        steps = Math.ceil(len / (profile ? PROFILE_STEP : 5));
       const vertex = (
         t: number,
         offset: number,
@@ -322,7 +318,7 @@ export function streets(
           a[0] + t * (b[0] - a[0]) + (n[0] + t * (m[0] - n[0])) * offset;
         const z =
           a[1] + t * (b[1] - a[1]) + (n[1] + t * (m[1] - n[1])) * offset;
-        return [x, height(x, z) + lift, z];
+        return [x, height(x, z) + (profile?.sample(travelled + t * len) ?? 0) + lift, z];
       };
       // `flag` rides the `lit` attribute: 1 = paved promenade (block pattern in the road material shader).
       const strip = (
@@ -399,6 +395,26 @@ export function streets(
       for (let j = 0; j < steps; j++) {
         const lo = j / steps,
           hi = (j + 1) / steps;
+        if (bridge && profile) {
+          const outer = pedestrian ? w : w + edge;
+          const deckTop = pedestrian ? roadY : sidewalk ? roadY + 0.14 : 0.33;
+          const bottom = roadY - profile.depth;
+          strip(lo, hi, -outer, outer, bottom, fascia);
+          for (const side of [-1, 1]) {
+            const off = side * outer;
+            face(lo, hi, off, bottom, deckTop, fascia);
+            // Leave the ends open where the mapped span meets another way.
+            const guardStart = Math.max(lo, (0.75 - travelled) / len);
+            const guardEnd = Math.min(hi, (total - 0.75 - travelled) / len);
+            if (guardStart < guardEnd) {
+              const inner = off - side * Math.min(0.14, outer / 4);
+              const top = deckTop + (pedestrian ? 0.9 : 0.65);
+              face(guardStart, guardEnd, off, deckTop, top, rail);
+              face(guardStart, guardEnd, inner, deckTop, top, rail);
+              strip(guardStart, guardEnd, Math.min(off, inner), Math.max(off, inner), top, rail);
+            }
+          }
+        }
         if (!pedestrian) {
           for (const side of [-1, 1]) {
             const near = side * w,
@@ -589,7 +605,9 @@ export function streets(
 	}`,
         );
     };
-    group.add(surface.mesh(mat));
+    const streetSurface = surface.mesh(mat);
+    streetSurface.name = "Street surface";
+    group.add(streetSurface);
   }
   if (rocks.length) {
     const m = new T.InstancedMesh(
@@ -628,129 +646,16 @@ export function streets(
   return group;
 }
 
-const CAR_BODY_WIDTH = 1.7;
-const MIN_CAR_SCALE = 0.75;
-
-type Route = {
-  path: Point[];
-  distances: number[];
-  total: number;
-  carScale: number;
-  laneOffset: number;
-  oneWay: Road["oneway"];
-};
-function route(r: Road): Route {
-  const distances = [0];
-  for (let i = 1; i < r.path.length; i++)
-    distances.push(distances[i - 1] + length(r.path[i - 1], r.path[i]));
-  const carScale = Math.min(1, Math.max(MIN_CAR_SCALE, r.width / 2.4));
-  const edgeClearance = Math.max(0, (r.width - CAR_BODY_WIDTH * carScale) / 2);
-  return {
-    path: r.path,
-    distances,
-    total: distances[distances.length - 1],
-    carScale,
-    laneOffset: Math.min(1.55, r.width * 0.19, edgeClearance),
-    oneWay: r.oneway,
-  };
-}
-export function traffic(roads: Road[], height: Height) {
-  const group = new T.Group(),
-    rng = random(9231);
-  const routes = roads
-    .filter(
-      (r) =>
-        r.width >= CAR_BODY_WIDTH * MIN_CAR_SCALE &&
-        !paths.has(r.kind) &&
-        !["construction", "proposed", "raceway", "platform"].includes(r.kind) &&
-        !["private", "no"].includes(
-          (r as Road & { access?: string }).access ?? "",
-        ),
-    )
-    .map(route)
-    .filter((r) => r.total > 38);
-  const count = Math.min(
-    100,
-    Math.round(routes.reduce((s, r) => s + r.total, 0) / 115),
-  );
-  const cars = Array.from({ length: count }, () => {
-    const r = routes[Math.floor(rng() * routes.length)];
-    return {
-      r,
-      s: rng() * r.total,
-      speed: 3.2 + 4 * rng(),
-      dir:
-        r.oneWay === "-1"
-          ? -1
-          : r.oneWay === true || r.oneWay === "yes" || rng() > 0.5
-            ? 1
-            : -1,
-    };
-  });
-  const body = new T.InstancedMesh(
-    new T.BoxGeometry(CAR_BODY_WIDTH, 0.77, 3.9),
-    new T.MeshStandardMaterial({ roughness: 0.56 }),
-    count,
-  );
-  const glass = new T.InstancedMesh(
-    new T.BoxGeometry(1.43, 0.61, 1.98),
-    new T.MeshStandardMaterial({ color: "#536c73", roughness: 0.35 }),
-    count,
-  );
-  const colors = [
-    "#e6e4d5",
-    "#faf7e9",
-    "#b45442",
-    "#53777a",
-    "#d4a44e",
-    "#596b74",
-    "#83918b",
-  ];
-  cars.forEach((_, i) =>
-    body.setColorAt(i, new T.Color(colors[Math.floor(rng() * colors.length)])),
-  );
-  group.add(body, glass);
-  body.frustumCulled = glass.frustumCulled = false;
-  const obj = new T.Object3D();
-  const update = (dt: number) => {
-    cars.forEach((c, i) => {
-      const r = c.r;
-      c.s = (c.s + c.dir * c.speed * dt + r.total) % r.total;
-      let j = 1;
-      while (j < r.path.length - 1 && r.distances[j] <= c.s) j++;
-      const a = r.path[j - 1],
-        b = r.path[j],
-        seg = r.distances[j] - r.distances[j - 1],
-        f = (c.s - r.distances[j - 1]) / Math.max(0.01, seg);
-      const dx = (b[0] - a[0]) / Math.max(0.01, seg),
-        dz = (b[1] - a[1]) / Math.max(0.01, seg),
-        offset = r.laneOffset * c.dir;
-      const x = a[0] + f * (b[0] - a[0]) - dz * offset,
-        z = a[1] + f * (b[1] - a[1]) + dx * offset;
-      obj.rotation.y = Math.atan2(dx * c.dir, dz * c.dir);
-      obj.scale.set(r.carScale, 1, 1);
-      obj.position.set(x, height(x, z) + 1.14, z);
-      obj.updateMatrix();
-      body.setMatrixAt(i, obj.matrix);
-      obj.position.y += 0.61;
-      obj.updateMatrix();
-      glass.setMatrixAt(i, obj.matrix);
-    });
-    body.instanceMatrix.needsUpdate = glass.instanceMatrix.needsUpdate = true;
-  };
-  update(0);
-  return { group, update };
-}
-
 export function boats(v: Vectors) {
   const group = new T.Group(),
     rng = random(1144);
   const fleet: {
-    obj: T.Group;
     p: Point;
-    heading: number;
     phase: number;
-    range: number;
+    radius: number;
+    clearance: number;
+    scale: number;
+    blueRoof: boolean;
   }[] = [];
   const hullShape = new T.Shape();
   hullShape.moveTo(-1.32, -3.6);
@@ -768,55 +673,85 @@ export function boats(v: Vectors) {
     bevelThickness: 0.12,
   });
   hull.rotateX(-Math.PI / 2);
-  const cabin = new T.BoxGeometry(1.9, 1.1, 2.6),
-    lid = new T.BoxGeometry(2.2, 0.19, 2.9);
-  const material = (color: string) =>
-    new T.MeshStandardMaterial({ color, roughness: 0.76 });
-  const white = material("#f1ead9"),
-    glass = material("#5b767c"),
-    blue = material("#537b8c");
+  // A full rotation of the scaled hull, including its bevel and roll, fits inside this radius.
+  const vertices = hull.attributes.position;
+  let hullRadius = 0;
+  for (let i = 0; i < vertices.count; i++)
+    hullRadius = Math.max(hullRadius, Math.hypot(vertices.getX(i), vertices.getY(i), vertices.getZ(i)));
+  const piers = v.areas.filter((a) => a.kind === "pier" || a.id.split("/")[0] === "w77362926");
+  const clearsEdges = ([x, z]: Point, rings: Point[][], clearance: number) =>
+    rings.every((ring) =>
+      ring.every(([ax, az], i) => {
+        const [bx, bz] = ring[(i + 1) % ring.length],
+          dx = bx - ax,
+          dz = bz - az,
+          span = dx * dx + dz * dz,
+          t = span ? T.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / span, 0, 1) : 0;
+        return Math.hypot(x - ax - dx * t, z - az - dz * t) > clearance;
+      }),
+    );
   for (const area of v.water) {
     const [x0, z0, x1, z1] = bounds(area.rings[0]);
     const desired = Math.min(12, Math.round(((x1 - x0) * (z1 - z0)) / 17500));
     for (let k = 0, made = 0; k < 400 && made < desired; k++) {
       const p: Point = [x0 + rng() * (x1 - x0), z0 + rng() * (z1 - z0)];
-      const heading = rng() * Math.PI * 2,
-        range = 3 + rng() * 8;
-      // Buffer every point on the animated route inside the mapped marine polygon.
-      let fits = true;
-      for (let d = -range - 5; d <= range + 6; d += 1.5)
-        for (const lane of [-2, 0, 2]) {
-          const x = p[0] + Math.sin(heading) * d + Math.cos(heading) * lane,
-            z = p[1] + Math.cos(heading) * d - Math.sin(heading) * lane;
-          if (!contains([x, z], area.rings)) fits = false;
-        }
-      if (!fits || fleet.some((b) => length(b.p, p) < 17)) continue;
-      const o = new T.Group(),
-        h = new T.Mesh(hull, white),
-        c = new T.Mesh(cabin, glass),
-        roof = new T.Mesh(lid, rng() > 0.55 ? blue : white);
-      c.position.set(0, 1.05, 0.3);
-      roof.position.set(0, 1.65, 0.3);
-      o.add(h, c, roof);
-      o.rotation.y = heading;
-      const scale = 0.8 + rng() * 0.8;
-      o.scale.setScalar(scale);
-      group.add(o);
-      fleet.push({ obj: o, p, heading, phase: rng() * 6.28, range });
+      const phase = rng() * Math.PI * 2,
+        radius = 9 + rng() * 9,
+        scale = 0.8 + rng() * 0.8,
+        clearance = radius + scale * hullRadius;
+      // Reserve the whole swept disk. Leave 10 m beside the pier for its moored vessels.
+      if (!contains(p, area.rings) || !clearsEdges(p, area.rings, clearance)) continue;
+      if (piers.some((a) => contains(p, a.rings) || !clearsEdges(p, a.rings, clearance + 10))) continue;
+      if (fleet.some((b) => length(b.p, p) <= b.clearance + clearance)) continue;
+      fleet.push({ p, phase, radius, clearance, scale, blueRoof: rng() > 0.55 });
       made++;
     }
   }
-  const update = (time: number) => {
-    for (const b of fleet) {
-      const phase = time * 0.038 + b.phase,
-        t = Math.sin(phase) * b.range;
-      b.obj.position.set(
-        b.p[0] + Math.sin(b.heading) * t,
-        0.35 + Math.sin(time * 0.9 + b.phase) * 0.07,
-        b.p[1] + Math.cos(b.heading) * t,
-      );
-      b.obj.rotation.z = Math.sin(time * 0.7 + b.phase) * 0.024;
+  const cabin = new T.BoxGeometry(1.9, 1.1, 2.6).translate(0, 1.05, 0.3),
+    lid = new T.BoxGeometry(2.2, 0.19, 2.9).translate(0, 1.65, 0.3);
+  const batch = (geometry: T.BufferGeometry, color: string) =>
+    new T.InstancedMesh(geometry, new T.MeshStandardMaterial({ color, roughness: 0.76 }), fleet.length);
+  const hulls = batch(hull, "#f1ead9"),
+    cabins = batch(cabin, "#5b767c"),
+    roofs = batch(lid, "#ffffff");
+  const parts = [hulls, cabins, roofs];
+  const white = new T.Color("#f1ead9"),
+    blue = new T.Color("#537b8c");
+  const pose = new T.Object3D();
+  const sweptBounds = new T.Box3();
+  const corner = new T.Vector3();
+  for (const [i, b] of fleet.entries()) {
+    roofs.setColorAt(i, b.blueRoof ? blue : white);
+    // Both superstructure parts fit inside the hull's radius around the boat origin.
+    const yReach = b.scale * hullRadius;
+    sweptBounds.expandByPoint(corner.set(b.p[0] - b.clearance, 0.28 - yReach, b.p[1] - b.clearance));
+    sweptBounds.expandByPoint(corner.set(b.p[0] + b.clearance, 0.42 + yReach, b.p[1] + b.clearance));
+  }
+  if (fleet.length) {
+    // Fixed bounds cover the entire orbit and bob, even when a boat starts offscreen.
+    const sweptSphere = sweptBounds.getBoundingSphere(new T.Sphere());
+    for (const part of parts) {
+      part.boundingSphere = sweptSphere;
+      part.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      group.add(part);
     }
+  }
+  const update = (time: number) => {
+    for (let i = 0; i < fleet.length; i++) {
+      const b = fleet[i];
+      const phase = time * 0.038 + b.phase;
+      pose.position.set(
+        b.p[0] + Math.cos(phase) * b.radius,
+        0.35 + Math.sin(time * 0.9 + b.phase) * 0.07,
+        b.p[1] + Math.sin(phase) * b.radius,
+      );
+      // Extrusion rotates the pointed bow to local -Z. Align it with the orbit tangent.
+      pose.rotation.set(0, Math.PI - phase, Math.sin(time * 0.7 + b.phase) * 0.024);
+      pose.scale.setScalar(b.scale);
+      pose.updateMatrix();
+      for (let j = 0; j < parts.length; j++) parts[j].setMatrixAt(i, pose.matrix);
+    }
+    for (let j = 0; j < parts.length; j++) parts[j].instanceMatrix.needsUpdate = true;
   };
   update(0);
   return { group, update };

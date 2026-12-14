@@ -8,10 +8,13 @@ import sys
 import tempfile
 
 from pyproj import Transformer
-from shapely.geometry import LineString, Polygon
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BBOX = [29.1481, 40.4195, 29.1755, 40.4355]
+
+# Isolated script execution (-I) omits the project directory from sys.path.
+sys.path.insert(0, str(ROOT))
+from pipeline.vectors import validate as validate_vectors
 
 
 def validate(directory):
@@ -33,27 +36,17 @@ def validate(directory):
     origin_distance = math.dist(project.transform(*vectors["origin"]), terrain["originUTM"])
     if not math.isfinite(origin_distance) or origin_distance > 1e-6:
         raise ValueError("Vector and elevation origins differ")
-    for layer in ["buildings", "roads", "water", "areas"]:
-        feature_ids = [item["id"] for item in vectors[layer]]
-        if len(set(feature_ids)) != len(feature_ids):
-            raise ValueError(f"Duplicate IDs in {layer}")
+    validate_vectors(vectors)
+    for layer in ["buildings", "roads", "water", "areas", "waterways"]:
         for feature in vectors[layer]:
-            parts = [feature["path"]] if layer == "roads" else feature["rings"]
-            minimum = 2 if layer == "roads" else 3
-            if not parts or any(len(part) < minimum for part in parts):
-                raise ValueError(f"Empty or degenerate geometry: {feature['id']}")
-            geometry = LineString(parts[0]) if layer == "roads" else Polygon(parts[0], parts[1:])
-            if not geometry.is_valid or geometry.is_empty:
-                raise ValueError(f"Invalid {layer} geometry: {feature['id']}")
+            parts = [feature["path"]] if layer in ("roads", "waterways") else feature["rings"]
             for part in parts:
                 for x, z in part:
                     if not (west - .1 <= x <= east + .1 and north - .1 <= z <= south + .1):
                         raise ValueError(f"Geometry outside extract: {feature['id']}")
-    for building in vectors["buildings"]:
-        if not building["source"] or not building["heightSource"] or building["height"] <= 0:
-            raise ValueError(f"Missing building provenance or dimensions: {building['id']}")
     print(f"Verified {len(vectors['buildings'])} footprints, {len(vectors['roads'])} road segments, "
-          f"{len(vectors['water'])} water polygons and {len(elevations)} elevation samples.")
+          f"{len(vectors['waterways'])} waterway segments, {len(vectors['water'])} water polygons "
+          f"and {len(elevations)} elevation samples.")
 
 
 def main():
@@ -71,9 +64,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.parent) as stage:
         staged = Path(stage)
         bbox = [str(n) for n in args.bbox]
-        subprocess.run([sys.executable, str(ROOT / "pipeline/vectors.py"), "--bbox", *bbox,
+        subprocess.run([sys.executable, "-I", str(ROOT / "pipeline/vectors.py"), "--bbox", *bbox,
                         "--release", args.release, "--output", str(staged / "vectors.json")], check=True)
-        subprocess.run([sys.executable, str(ROOT / "pipeline/terrain.py"), "--bbox", ",".join(bbox),
+        subprocess.run([sys.executable, "-I", str(ROOT / "pipeline/terrain.py"), "--bbox", ",".join(bbox),
                         "--out", str(staged / "terrain.json")], check=True)
         validate(staged)
         for filename in ["vectors.json", "terrain.json"]:

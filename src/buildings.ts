@@ -260,14 +260,8 @@ function facadeAtlas(night = false) {
 }
 
 // Estimated district typology (derived from distance to coast, elevation/slope, distance to main/commercial roads,
-// footprint area, floors and neighbours; not a survey). Localisable strings for the inspection card (rule 16).
+// footprint area, floors and neighbours; not a survey).
 export type Zone = "waterfront" | "commercial" | "hillside" | "inner";
-export const ZONE_TEXT: Record<Zone, string> = {
-  waterfront: "Estimated area type: waterfront apartment strip",
-  commercial: "Estimated area type: commercial / market street",
-  hillside: "Estimated area type: hillside housing",
-  inner: "Estimated area type: inner residential",
-};
 const COMMERCIAL_ROADS = new Set(["primary", "secondary", "trunk", "tertiary", "pedestrian", "living_street"]);
 const CELL = 50;
 
@@ -669,7 +663,7 @@ export function architecture(items: Building[], height: Height, context?: Contex
     }
     const outward = area > 0 ? 1 : -1;
     area = Math.abs(area) / 2;
-    // District typology (estimated, deterministic): see ZONE_TEXT. Own seeded stream, drawn after the original ones.
+    // District typology (estimated, deterministic). Own seeded stream, drawn after the original ones.
     const zr = random(hash(item.id + ":zone")),
       q1 = zr(),
       q2 = zr(),

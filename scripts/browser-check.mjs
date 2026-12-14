@@ -4,6 +4,7 @@
 //   npm run check:browser -- [--scenario smoke|p1-1-shadows|baseline|closeup] [--out DIR] [--url URL]
 //                            [--preview] [--headed] [--profile desktop|mobile]
 //                            [--timeout SECONDS] [--comprehensive] [--expose-info] [--only renderinfo]
+//   --scenario smoke --headed --native: run smoke checks with native GPU Chrome.
 //   --scenario closeup --roads --expose-info: capture a narrow residential street and a main street with native GPU Chrome.
 //
 // Global deadline: 60 s for the WHOLE run (incl. server start), started at process start.
@@ -49,6 +50,7 @@ const PROFILES = {
 };
 const exposeInfo = flag("expose-info");
 const roadCloseups = flag("roads");
+const nativeSmoke = flag("native");
 const only = opt("only");
 if (only && only !== "renderinfo") usage('--only supports "renderinfo"');
 if (only && scenario !== "baseline") usage("--only applies to --scenario baseline");
@@ -64,6 +66,7 @@ function usage(msg) {
 if (!SCENARIOS.includes(scenario)) usage(`unknown scenario "${scenario}" (${SCENARIOS.join(", ")})`);
 if (profileNames.some((p) => !PROFILES[p])) usage(`unknown profile (${Object.keys(PROFILES).join(", ")})`);
 if (roadCloseups && (scenario !== "closeup" || !exposeInfo)) usage("--roads requires --scenario closeup --expose-info");
+if (nativeSmoke && (scenario !== "smoke" || !flag("headed"))) usage("--native requires --scenario smoke --headed");
 
 // ---- global deadline ----------------------------------------------------
 const MAX_SECONDS = 60;
@@ -78,13 +81,14 @@ const cap = (ms) => Math.max(1000, Math.min(ms, remaining())); // per-wait timeo
 const launch = { headless: !flag("headed") };
 if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
 else launch.channel = process.env.BROWSER_CHANNEL ?? "chrome";
-// Software GL so WebGL works in headless/CI-like environments, except for native GPU road captures.
+// Software GL is the default for headless and CI-like environments.
 launch.args = [
-  ...(roadCloseups ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]),
+  ...(roadCloseups || nativeSmoke ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]),
   ...(process.env.BROWSER_ARGS?.split(/\s+/).filter(Boolean) ?? []),
 ];
 const softwareGL = launch.args.some((a) => /swiftshader/i.test(a));
 if (roadCloseups && softwareGL) usage("--roads requires native GPU Chrome");
+if (nativeSmoke && softwareGL) usage("--native requires native GPU Chrome");
 if (scenario === "p1-1-shadows" && softwareGL && !flag("comprehensive"))
   usage("scenario p1-1-shadows is too heavy for software GL (SwiftShader); run --scenario smoke and report the rest as unverified, or pass --comprehensive if the task requires it");
 
@@ -279,6 +283,7 @@ async function settle(page, ms = 800) {
 
 // ---- scenarios ----------------------------------------------------------
 async function runSmoke(page, ctx) {
+  if (nativeSmoke && !await checkNativeRenderer(page, ctx)) return;
   const canvas = page.locator("#city");
   const box = await canvas.boundingBox();
   ctx.check("canvas present", !!box && box.width > 100 && box.height > 100, JSON.stringify(box));
@@ -286,6 +291,55 @@ async function runSmoke(page, ctx) {
   const { distinctColors } = await ctx.tools.evaluate((b) => window.__stats(b), b64(shot));
   ctx.check("canvas non-blank", distinctColors > 20, `${distinctColors} distinct coarse colours`);
   ctx.check("no load error text", !/could not load/i.test(await page.locator("#status").innerText()));
+  if (scenario === "smoke" && exposeInfo &&
+      await page.evaluate(() => typeof window.__gemlikRenderInfo === "function")) {
+    await runInteractiveSmoke(page, ctx);
+  }
+}
+
+async function runInteractiveSmoke(page, ctx) {
+  const initialLanguage = await page.locator("html").getAttribute("lang");
+  const languageButtons = { tr: page.locator("#languageTr"), en: page.locator("#languageEn") };
+  try {
+    for (const [language, button] of Object.entries(languageButtons)) {
+      await button.click();
+      const activeLanguage = await page.locator("html").getAttribute("lang");
+      const pressed = await button.getAttribute("aria-pressed");
+      const otherPressed = await languageButtons[language === "tr" ? "en" : "tr"].getAttribute("aria-pressed");
+      ctx.check(`language switch selects ${language}`,
+        activeLanguage === language && pressed === "true" && otherPressed === "false",
+        `lang=${activeLanguage}, selected=${pressed}, other=${otherPressed}`);
+    }
+
+    // The page is in English here, so the existing layer locators match.
+    const layerStates = [];
+    const frame = () => page.evaluate(() => window.__gemlikRenderInfo().render.frame);
+    try {
+      await withControls(page, async () => {
+        for (const name of ["Sea & boats", "Road traffic"]) {
+          layerStates.push([name, (await layer(page, name).getAttribute("aria-checked")) === "true"]);
+          await setLayer(page, name, false);
+        }
+      });
+      await settle(page, 0);
+      const idleStart = await frame();
+      await settle(page, 250);
+      const idleEnd = await frame();
+      ctx.check("static scene stops rendering", Number.isFinite(idleStart) && idleEnd === idleStart,
+        `renderer frame ${idleStart} → ${idleEnd}`);
+      await page.locator("#plus").click();
+      await settle(page, 0);
+      const zoomed = await frame();
+      ctx.check("zoom redraws the static scene", zoomed > idleEnd, `renderer frame ${idleEnd} → ${zoomed}`);
+      await page.locator("#reset").click();
+    } finally {
+      await withControls(page, async () => {
+        for (const [name, on] of layerStates) await setLayer(page, name, on);
+      });
+    }
+  } finally {
+    await languageButtons[initialLanguage]?.click();
+  }
 }
 
 async function runShadows(page, ctx) {
@@ -505,7 +559,7 @@ async function runCloseup(page, ctx) {
   ctx.check("closeup views captured", true, `${views.length} views`);
 }
 
-async function runRoadCloseups(page, ctx) {
+async function checkNativeRenderer(page, ctx) {
   const renderer = await page.locator("#city").evaluate((canvas) => {
     const gl = canvas.getContext("webgl2");
     const debug = gl?.getExtension("WEBGL_debug_renderer_info");
@@ -514,8 +568,11 @@ async function runRoadCloseups(page, ctx) {
   ctx.info.glRenderer = renderer;
   const hardware = !!renderer && !/swiftshader|software|llvmpipe|softpipe|basic render|\bwarp\b/i.test(renderer);
   ctx.check("native GPU renderer available", hardware, renderer ?? "unidentified WebGL renderer");
-  if (!hardware) return;
+  return hardware;
+}
 
+async function runRoadCloseups(page, ctx) {
+  if (!await checkNativeRenderer(page, ctx)) return;
   // Seeded traffic starts on both stretches. Frame several seconds of travel from the home orientation.
   const views = [
     { label: "road-narrow", roadId: "w50447350/0", x: 304, z: -254, zoom: 22 },
@@ -544,7 +601,7 @@ try {
   report.browser = browser.version();
 
   for (const name of profileNames) {
-    const context = await browser.newContext({ ...PROFILES[name] });
+    const context = await browser.newContext({ ...PROFILES[name], locale: "en-US" });
     context.setDefaultTimeout(cap(30000));
     context.setDefaultNavigationTimeout(cap(30000));
     const res = { checks: [], info: {}, console: [], pageErrors: [], requestFailures: [], badResponses: [], externalRequests: [], screenshots: [] };

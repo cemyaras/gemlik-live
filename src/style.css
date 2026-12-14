@@ -123,9 +123,33 @@ footer > span {
   border-left: 1px solid var(--line);
   padding-left: 24px;
   gap: 6px;
+  white-space: nowrap;
 }
 .place svg {
   width: 15px;
+}
+.language-switch {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.language-switch button {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.language-switch button[aria-pressed="true"] {
+  background: #29563f;
+  color: #fff;
+}
+.language-switch button[aria-pressed="false"]:hover {
+  background: #e8eee2;
 }
 main {
   display: flex;
@@ -158,9 +182,10 @@ output {
   gap: 8px;
   color: #527352;
 }
-.kicker > span {
+.kicker-line {
   height: 2px;
   width: 20px;
+  flex: none;
   background: #679464;
 }
 .intro h1 {
@@ -171,8 +196,7 @@ output {
   margin: 15px 0 6px;
   letter-spacing: -3.8px;
 }
-.intro h1 span,
-dialog h2 span {
+.heading-period {
   color: #658953;
 }
 .intro p {
@@ -575,6 +599,21 @@ a {
     font-size: 62px;
   }
 }
+@media (max-width: 800px) {
+  .mast {
+    padding-inline: 16px;
+    gap: 14px;
+  }
+  .mast nav {
+    gap: 10px;
+  }
+  .tab {
+    white-space: nowrap;
+  }
+  .place {
+    padding-left: 12px;
+  }
+}
 @media (max-width: 720px) {
   .mast {
     height: 56px;
@@ -601,6 +640,9 @@ a {
   }
   .tab .icon {
     width: 15px;
+  }
+  .language-switch button {
+    min-height: 36px;
   }
   .sidebar {
     display: none;
@@ -650,6 +692,7 @@ a {
     bottom: 12px;
     font-size: 10px;
     padding: 5px;
+    max-width: calc(100% - 128px);
   }
   .metric {
     display: none;
@@ -675,6 +718,27 @@ a {
   }
   .panel {
     padding: 13px 0;
+  }
+}
+
+@media (max-width: 430px) {
+  .mast {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .brand,
+  .mast nav {
+    gap: 4px;
+  }
+  .tab .icon {
+    display: none;
+  }
+}
+
+@media (max-width: 350px) {
+  .brand img,
+  .build-stamp {
+    display: none;
   }
 }
 

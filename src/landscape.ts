@@ -1,6 +1,8 @@
 import * as T from "three";
 import {
   contains,
+  clipPolygon,
+  drapeTerrainTriangle,
   getHeight,
   Triangles,
   surface,
@@ -10,7 +12,7 @@ import {
   bounds,
   DETAIL_GLSL,
 } from "./geography";
-import type { Building, Point, Height, Terrain, Vectors } from "./geography";
+import type { Point, Rings, Height, Terrain, Vectors } from "./geography";
 import { pierDetail } from "./landmarks";
 
 const vertexMat = () =>
@@ -60,22 +62,11 @@ function groundDetail(mat: T.MeshStandardMaterial, mode: "soil" | "areas") {
   return mat;
 }
 
-function clip(subject: Point[], a: Point, b: Point, sign: number) {
-  const result: Point[] = [];
-  const side = (p: Point) =>
-    sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
-  for (let i = 0; i < subject.length; i++) {
-    const p = subject[i],
-      q = subject[(i + 1) % subject.length],
-      dp = side(p),
-      dq = side(q);
-    if (dp >= 0) result.push(p);
-    if (dp * dq < 0) {
-      const t = dp / (dp - dq);
-      result.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
-    }
-  }
-  return result;
+export function inlandWaterSurface(rings: Rings, t: Terrain, height: Height, dst: Triangles) {
+  const { points, faces } = triangulate(rings);
+  const color = new T.Color("#78a8a4");
+  for (const face of faces)
+    drapeTerrainTriangle(face.map((index) => points[index]), t, height, dst, color, 0.18);
 }
 export function landscape(v: Vectors, t: Terrain) {
   const ground = new T.Group(),
@@ -132,7 +123,7 @@ export function landscape(v: Vectors, t: Terrain) {
         [q, r, s],
       ]) {
         for (let j = 0; j < outline.length; j++)
-          polygon = clip(
+          polygon = clipPolygon(
             polygon,
             outline[j],
             outline[(j + 1) % outline.length],
@@ -212,19 +203,27 @@ export function landscape(v: Vectors, t: Terrain) {
     pedestrian: "#d9c7ae",
     pier: "#bcad99",
     sand: "#e2ce9e",
-    water: "#78a8a4",
   };
-  const areas = new Triangles();
+  const areas = new Triangles(), inlandWater = new Triangles();
   for (const a of v.areas) {
     if (a.kind === "pier") {
       // Mapped outline, estimated detail (planks, piles, railings): own textured mesh, see landmarks.ts.
       parks.add(pierDetail(a, height));
       continue;
     }
+    if (a.kind === "water") {
+      inlandWaterSurface(a.rings, t, height, inlandWater);
+      continue;
+    }
     const h: Height = (x, z) => height(x, z) + 0.18;
     surface(a.rings, h, areas, layers[a.kind ?? "grass"] ?? "#a9b98d");
   }
   if (areas.positions.length) parks.add(areas.mesh(groundDetail(vertexMat(), "areas")));
+  if (inlandWater.positions.length) {
+    const waterSurface = inlandWater.mesh(groundDetail(vertexMat(), "areas"));
+    waterSurface.name = "Mapped inland water";
+    water.add(waterSurface);
+  }
   const sea = new Triangles(),
     base = new T.Color("#ffffff");
   for (const w of v.water) {
@@ -333,7 +332,13 @@ export function landscape(v: Vectors, t: Terrain) {
   return { ground, parks, water, uniforms, height, bottom };
 }
 
-export function vegetation(v: Vectors, height: Height) {
+function segmentGap(p: Point, a: Point, b: Point) {
+  const dx = b[0] - a[0], dz = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dz);
+}
+
+export function vegetation(v: Vectors, height: Height, roadSurface?: T.BufferGeometry) {
   const group = new T.Group(),
     rng = random(140312),
     seeds = v.trees.map((t) => t.point),
@@ -356,7 +361,8 @@ export function vegetation(v: Vectors, height: Height) {
   // seeded trees off buildings/roads and to pick species by context.
   const cell = 30,
     key = (cx: number, cz: number) => cx * 100003 + cz,
-    bGrid = new Map<number, Building[]>(),
+    bGrid = new Map<number, Rings[]>(),
+    pathGrid = new Map<number, Rings[]>(),
     rGrid = new Map<number, [Point, Point, number][]>(),
     put = <S>(g: Map<number, S[]>, b: readonly number[], item: S) => {
       for (let cx = Math.floor(b[0] / cell); cx <= Math.floor(b[2] / cell); cx++)
@@ -365,7 +371,18 @@ export function vegetation(v: Vectors, height: Height) {
           g.get(k)?.push(item) ?? g.set(k, [item]);
         }
     };
-  for (const b of v.buildings) put(bGrid, bounds(b.rings[0]), b);
+  for (const b of v.buildings) put(bGrid, bounds(b.rings[0]), b.rings);
+  for (const area of v.areas)
+    if (area.kind === "pedestrian") put(pathGrid, bounds(area.rings[0]), area.rings);
+  // Use the merged street triangles so widened promenade paths, shoulders and joins
+  // follow the same geometry as the visible surface.
+  const positions = roadSurface?.getAttribute("position");
+  if (positions)
+    for (let i = 0; i < positions.count; i += 3) {
+      const ring: Point[] = [];
+      for (let j = i; j < i + 3; j++) ring.push([positions.getX(j), positions.getZ(j)]);
+      put(pathGrid, bounds(ring), [ring]);
+    }
   for (const r of v.roads)
     for (let i = 1; i < r.path.length; i++) {
       const a = r.path[i - 1],
@@ -386,19 +403,24 @@ export function vegetation(v: Vectors, height: Height) {
   };
   const roadGap = (p: Point) => {
     let best = Infinity;
-    for (const [a, b, hw] of near(rGrid, p)) {
-      const dx = b[0] - a[0],
-        dz = b[1] - a[1],
-        t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
-      best = Math.min(best, Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dz) - hw);
-    }
+    for (const [a, b, hw] of near(rGrid, p))
+      best = Math.min(best, segmentGap(p, a, b) - hw);
     return best;
   };
-  const onBuilding = (p: Point) =>
-    near(bGrid, p).some((b) => {
-      const [x0, z0, x1, z1] = bounds(b.rings[0]);
-      return p[0] >= x0 && p[0] <= x1 && p[1] >= z0 && p[1] <= z1 && contains(p, b.rings);
-    });
+  const intersects = (p: Point, radius: number, rings: Rings) =>
+    contains(p, rings) ||
+    rings.some((ring) => ring.some((a, i) => segmentGap(p, a, ring[(i + 1) % ring.length]) <= radius));
+  const blocked = (p: Point, radius: number) => {
+    // Every crown radius is below one cell. Only visit cells crossed by this disk's bounding box.
+    const padded = radius + 0.001;
+    for (let cx = Math.floor((p[0] - padded) / cell); cx <= Math.floor((p[0] + padded) / cell); cx++)
+      for (let cz = Math.floor((p[1] - padded) / cell); cz <= Math.floor((p[1] + padded) / cell); cz++) {
+        const k = key(cx, cz);
+        if (bGrid.get(k)?.some((rings) => intersects(p, padded, rings)) ||
+            pathGrid.get(k)?.some((rings) => intersects(p, padded, rings))) return true;
+      }
+    return false;
+  };
   // One shared trunk mesh plus one foliage InstancedMesh per silhouette (5 draw calls in total).
   const trunk = new T.InstancedMesh(
     new T.CylinderGeometry(0.18, 0.31, 1, 6),
@@ -444,11 +466,12 @@ export function vegetation(v: Vectors, height: Height) {
       // Species/variation streams are separate from `rng` (rule 13); trees have no id, so
       // seed from the rounded position, which is stable for a given extract.
       hs = random(hash(`tree:${x.toFixed(1)},${z.toFixed(1)}`));
-    // Seeded (not mapped) trees stay off building footprints and road surfaces.
-    if (i >= mapped && (onBuilding(p) || roadGap(p) < 1.2)) return;
+    const seeded = i >= mapped;
+    const road = roadGap(p);
+    if (seeded && road < 1.2) return;
     const slope =
         Math.hypot(height(x + 8, z) - height(x - 8, z), height(x, z + 8) - height(x, z - 8)) / 16,
-      urban = near(bGrid, p).length >= 3 || roadGap(p) < 18,
+      urban = near(bGrid, p).length >= 3 || road < 18,
       u = hs(),
       park = parkSeeds.has(i);
     let sp: Species | "poplar" = "broad";
@@ -479,26 +502,37 @@ export function vegetation(v: Vectors, height: Height) {
       kept++;
     };
     if (key2 === "broad") {
+      const crowns = [0, 1].map((j) => ({
+        point: [x + (j - 0.5) * r * 0.59, z + (j - 0.5) * r * 0.31] as Point,
+        sx: r * (1 - 0.2 * j),
+        sz: r * (0.82 + 0.1 * j),
+      }));
+      if (seeded && (blocked(p, 0.31) ||
+          crowns.some(({ point, sx, sz }) => blocked(point, Math.max(sx, sz))))) return;
       trunkAt(h * 0.56, 1);
-      for (let j = 0; j < 2; j++) {
+      crowns.forEach(({ point: [px, pz], sx, sz }, j) => {
         place(
-          x + (j - 0.5) * r * 0.59, y + h * (0.63 + 0.13 * j), z + (j - 0.5) * r * 0.31,
-          r * (1 - 0.2 * j), h * 0.35, r * (0.82 + 0.1 * j), j ? spin1 : spin0, meshes.broad, used.broad,
+          px, y + h * (0.63 + 0.13 * j), pz,
+          sx, h * 0.35, sz, j ? spin1 : spin0, meshes.broad, used.broad,
         );
         meshes.broad.setColorAt(used.broad++, colour.copy(tint).offsetHSL(0, 0, j * 0.02));
-      }
+      });
     } else if (key2 === "spire") {
       const poplar = sp === "poplar",
+        radius = (poplar ? 1.3 : 1.6) * k,
         sh = (poplar ? 9 : 7) + hs() * (poplar ? 5 : 4.5) * k;
-      place(x, y - 0.3, z, (poplar ? 1.3 : 1.6) * k, sh, (poplar ? 1.3 : 1.6) * k, spin, meshes.spire, used.spire);
+      if (seeded && blocked(p, radius)) return;
+      place(x, y - 0.3, z, radius, sh, radius, spin, meshes.spire, used.spire);
       meshes.spire.setColorAt(used.spire++, tint);
     } else if (key2 === "pine") {
       const th = 5.5 + hs() * 2.5;
+      if (seeded && blocked(p, 3.6 * k)) return;
       trunkAt(th, 0.8);
       place(x, y + th + 0.4, z, 3.6 * k, 1.5, 3.1 * k, spin, meshes.pine, used.pine);
       meshes.pine.setColorAt(used.pine++, tint);
     } else {
       const th = 1.1 + hs() * 0.5;
+      if (seeded && blocked(p, 2.3 * k)) return;
       trunkAt(th, 1.15);
       place(x, y + th + 0.7, z, 2.3 * k, 1.35, 2.1 * k, spin, meshes.olive, used.olive);
       meshes.olive.setColorAt(used.olive++, tint);

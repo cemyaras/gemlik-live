@@ -52,6 +52,12 @@ MIN_MAIN_WIDTH = 4.5  # keeps main streets above residential even where a footpr
 CLEARANCE_MARGIN = 0.2  # m kept between road edge (incl. shoulder) and footprint
 SHOULDER_RATIO = 0.1  # shoulder per side as share of width; src/mobility.ts uses min(0.62, width * 0.1)
 OSM = "https://api.openstreetmap.org/api/0.6"
+WATERWAY_KINDS = ("stream", "ditch", "canal")
+SMALL_FOOTPRINT_AREA = 4
+FOOTPRINT_INSET = 0.5
+FOOTPRINT_BOUNDARY_TOLERANCE = 0.02
+FOOTPRINT_CLEANUP_REASONS = ("degenerate", "boundarySliver", "tinyThin")
+MAX_SAFE_LAYER = 2**53 - 1
 
 
 def fetch_xml(url, path):
@@ -198,6 +204,23 @@ def metres(value):
         return float(match[1]) * (0.3048 if match[2] in ("ft", "'") else 1)
 
 
+def grade_tags(t, *, road=False):
+    keys = ("bridge", "tunnel") if road else ("tunnel",)
+    grade = {key: t[key].strip() for key in keys if t.get(key, "").strip()}
+    layer = t.get("layer", "").strip()
+    if re.fullmatch(r"[+-]?[0-9]{1,16}", layer) and abs(int(layer)) <= MAX_SAFE_LAYER:
+        grade["layer"] = int(layer)
+    return grade
+
+
+def footprint_cleanup_reason(footprint, boundary):
+    if footprint.area < 0.05:
+        return "degenerate"
+    at_boundary = footprint.distance(boundary) <= FOOTPRINT_BOUNDARY_TOLERANCE
+    if (at_boundary or footprint.area < SMALL_FOOTPRINT_AREA) and footprint.buffer(-FOOTPRINT_INSET).is_empty:
+        return "boundarySliver" if at_boundary else "tinyThin"
+
+
 def default_width(kind):
     if kind in WIDTHS:
         return WIDTHS[kind]
@@ -315,21 +338,37 @@ def prepare(bounds, cache, release):
     def wayline(way):
         return LineString([nodes[nd.get("ref")][:2] for nd in way.findall("nd")])
 
-    coast, buildings, building_geoms, roads, areas, trees = [], [], [], [], [], []
+    coast, buildings, building_geoms, roads, waterways, areas, trees = [], [], [], [], [], [], []
     osm_refs = {}
+    footprint_boundary = outline.boundary
+    removed_by_source = {
+        source: dict.fromkeys(FOOTPRINT_CLEANUP_REASONS, 0)
+        for source in ("OpenStreetMap", "Overture Maps")
+    }
+    removed_osm_geoms = []
+    removed_osm_refs = set()
 
     def add_polygon(poly, t, ref, source, provider=None):
         kind = area_kind(t)
         if not t.get("building") and not kind:
             return
         clipped = within_outline(make_valid(poly).intersection(aoi))
+        is_building = t.get("building") and t["building"] != "no"
         for i, g in enumerate(parts(clipped, "Polygon")):
-            if g.area < 0.05:
+            if is_building:
+                reason = footprint_cleanup_reason(g, footprint_boundary)
+                if reason:
+                    removed_by_source[source][reason] += 1
+                    if source == "OpenStreetMap":
+                        removed_osm_refs.add(ref)
+                        removed_osm_geoms.append(g)
+                    continue
+            elif g.area < 0.05:
                 continue
             rec = dict(id=ref if i == 0 else f"{ref}/{i}", rings=rings(g))
             if t.get("name"):
                 rec["name"] = t["name"]
-            if t.get("building") and t["building"] != "no":
+            if is_building:
                 height, derivation = elevation(t, ref)
                 rec.update(
                     height=round(height, 2), heightSource=derivation, source=source
@@ -384,10 +423,26 @@ def prepare(bounds, cache, release):
                     widthSource="mapped" if width else "estimated",
                     oneway=t.get("oneway", "no"),
                     access=t.get("motor_vehicle", t.get("access", "yes")),
+                    **grade_tags(t, road=True),
                 )
                 if t.get("name"):
                     rec["name"] = t["name"]
                 roads.append(rec)
+        if t.get("waterway") in WATERWAY_KINDS and t.get("area") != "yes" and not (
+            line.is_ring and area_kind(t) == "water"
+        ):
+            width = metres(t.get("width"))
+            clipped = within_outline(line.intersection(aoi))
+            for i, g in enumerate(parts(clipped, "LineString")):
+                points = path(g)
+                if all(point == points[0] for point in points):
+                    continue
+                rec = dict(id=f"{ref}/{i}", path=points, kind=t["waterway"], **grade_tags(t))
+                if t.get("name", "").strip():
+                    rec["name"] = t["name"]
+                if width and math.isfinite(width):
+                    rec["width"] = width
+                waterways.append(rec)
 
     for key, (x, y, t) in nodes.items():
         if t.get("natural") == "tree" and aoi.covers(Point(x, y)):
@@ -398,6 +453,8 @@ def prepare(bounds, cache, release):
     # Prefer current OSM geometry. Where an upstream OSM identifier is available,
     # reconcile attributes directly. For other providers reject overlapping footprints.
     index = STRtree(building_geoms)
+    removed_index = STRtree(removed_osm_geoms)
+    cleanup_suppressed = 0
     suppressed = matched = 0
     for item in over:
         p = item["properties"]
@@ -423,6 +480,9 @@ def prepare(bounds, cache, release):
                     b["height"], b["heightSource"] = elevation(p, item["id"])
                     b["heightProvider"] = "Overture Maps"
             continue
+        if osm_ref in removed_osm_refs:
+            cleanup_suppressed += 1
+            continue
         geo = make_valid(shape(item["geometry"])).intersection(aoi)
         if geo.is_empty:
             continue
@@ -436,18 +496,27 @@ def prepare(bounds, cache, release):
         ):
             suppressed += 1
             continue
-        add_polygon(
-            geo,
-            dict(
-                building="yes",
-                height=p.get("height"),
-                num_floors=p.get("num_floors"),
-                name=(p.get("names") or {}).get("primary"),
-            ),
-            item["id"],
-            "Overture Maps",
-            ", ".join(sorted({a["dataset"] for a in sources})),
-        )
+        # A rejected footprint has no priority over independent mapped buildings.
+        # Without a shared ID, require most of the combined footprint to overlap.
+        for k in removed_index.query(g):
+            removed = removed_osm_geoms[k]
+            overlap = g.intersection(removed).area
+            if overlap > 0.5 * (g.area + removed.area - overlap):
+                cleanup_suppressed += 1
+                break
+        else:
+            add_polygon(
+                geo,
+                dict(
+                    building="yes",
+                    height=p.get("height"),
+                    num_floors=p.get("num_floors"),
+                    name=(p.get("names") or {}).get("primary"),
+                ),
+                item["id"],
+                "Overture Maps",
+                ", ".join(sorted({a["dataset"] for a in sources})),
+            )
 
     calibrate_widths(roads, building_geoms)
 
@@ -463,6 +532,7 @@ def prepare(bounds, cache, release):
         overtureMatchedOSM=matched,
         overtureOverlapSuppressed=suppressed,
         footprintSources=dict(Counter(b["source"] for b in buildings)),
+        footprintCleanup=dict(removedBySource=removed_by_source, overtureSuppressed=cleanup_suppressed),
         heightSources=dict(Counter(b["heightSource"] for b in buildings)),
         areaKinds=dict(Counter(a["kind"] for a in areas)),
         roads=len(roads),
@@ -475,6 +545,7 @@ def prepare(bounds, cache, release):
         outline=rings(outline)[0],
         buildings=buildings,
         roads=roads,
+        waterways=waterways,
         areas=areas,
         water=water,
         trees=trees,
@@ -485,17 +556,60 @@ def prepare(bounds, cache, release):
 def validate(data):
     """Check the packed result after coordinate rounding, before replacing a previous build."""
     boundary = Polygon(data["outline"]).buffer(0.05)
-    for layer in ("buildings", "roads", "areas", "water"):
+    cleanup = data["meta"].get("footprintCleanup")
+    if not isinstance(cleanup, dict):
+        raise ValueError("Missing footprint cleanup counts")
+    by_source = cleanup.get("removedBySource")
+    if not isinstance(by_source, dict) or set(by_source) != {"OpenStreetMap", "Overture Maps"}:
+        raise ValueError("Invalid footprint cleanup sources")
+    counts = [cleanup.get("overtureSuppressed")]
+    for source_counts in by_source.values():
+        if not isinstance(source_counts, dict) or set(source_counts) != set(FOOTPRINT_CLEANUP_REASONS):
+            raise ValueError("Invalid footprint cleanup reasons")
+        counts.extend(source_counts.values())
+    if any(type(count) is not int or count < 0 for count in counts):
+        raise ValueError("Invalid footprint cleanup count")
+    if not isinstance(data.get("waterways"), list):
+        raise ValueError("Missing or invalid waterways list")
+    for layer in ("buildings", "roads", "areas", "water", "waterways"):
         ids = set()
         for feature in data[layer]:
-            key = feature["id"]
+            key = feature.get("id")
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError(f"Missing or invalid {layer} ID")
             if key in ids:
                 raise ValueError(f"Duplicate {layer} ID {key}")
             ids.add(key)
-            if layer == "roads":
-                geometry = LineString(feature["path"])
+            if layer in ("roads", "waterways"):
+                points = feature.get("path", [])
+                if not isinstance(points, list) or len(points) < 2 or any(
+                    not isinstance(point, list) or len(point) != 2 or not all(
+                        type(coordinate) in (int, float) and math.isfinite(coordinate) for coordinate in point
+                    ) for point in points
+                ):
+                    raise ValueError(f"Invalid {layer} path {key}")
+                geometry = LineString(points)
+                string_tags = ("bridge", "tunnel") if layer == "roads" else ("tunnel", "name")
+                for tag in string_tags:
+                    if tag in feature and (not isinstance(feature[tag], str) or not feature[tag].strip()):
+                        raise ValueError(f"Invalid {layer} {tag} {key}")
+                if "layer" in feature and (
+                    type(feature["layer"]) is not int or abs(feature["layer"]) > MAX_SAFE_LAYER
+                ):
+                    raise ValueError(f"Invalid {layer} layer {key}")
+                if layer == "waterways":
+                    if feature.get("kind") not in WATERWAY_KINDS:
+                        raise ValueError(f"Invalid waterway kind {key}")
+                    if "width" in feature and (
+                        type(feature["width"]) not in (int, float)
+                        or not math.isfinite(feature["width"]) or feature["width"] <= 0
+                    ):
+                        raise ValueError(f"Invalid waterway width {key}")
             else:
-                exterior, *holes = feature["rings"]
+                rings = feature.get("rings", [])
+                if not rings or any(len(ring) < 3 for ring in rings):
+                    raise ValueError(f"Empty or degenerate {layer} geometry {key}")
+                exterior, *holes = rings
                 geometry = Polygon(exterior, holes)
             if (
                 geometry.is_empty
@@ -503,8 +617,8 @@ def validate(data):
                 or not boundary.covers(geometry)
             ):
                 raise ValueError(f"Invalid or out-of-bounds {layer} geometry {key}")
-    if not all(b["height"] > 0 and b["heightSource"] for b in data["buildings"]):
-        raise ValueError("Missing building height provenance")
+    if not all(b["source"] and b["height"] > 0 and b["heightSource"] for b in data["buildings"]):
+        raise ValueError("Missing building provenance or dimensions")
 
 
 if __name__ == "__main__":

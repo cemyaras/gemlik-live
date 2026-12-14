@@ -7,16 +7,6 @@ import type { Building } from "./geography";
 // only): the way ids are matched to the photographs by geometry (scripts/square_context.py) and no exact match is
 // claimed. No brand names, logos or sign text: sign bands are blank generic colours (rule 8).
 
-export const LANDMARK_BUILDING_TEXT = {
-  artDirection: "Facade and roof colours: estimated art direction from owner-supplied reference photographs, not mapped",
-  shoppingCentre: "Shopping centre (glass-clad wall and concrete frame top: estimated detail)",
-  domedMosque: "Salmon-pink walls, brick drum and grey lead dome: estimated look from owner-supplied reference photographs, not mapped",
-  marketHall: "Covered market (Kapalı Çarşı): footprint mapped, identified by its OSM name; barrel-vault roof and ribs are estimated detail",
-  muralWall: "Blank gable wall with a generic abstract mural panel (no text): estimated detail",
-  waterfrontRow: "Waterfront apartment row: wall colour, balconies, awnings, roof form and roof tanks are estimated art direction, not mapped",
-  waterfrontCafe: "Waterfront cafe (green-roofed pavilion): footprint mapped, use and look are estimated detail",
-};
-
 export type LandmarkBuilding = {
   wall: string;
   roof?: "flat" | "hip" | "gable";

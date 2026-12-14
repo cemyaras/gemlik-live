@@ -1,9 +1,10 @@
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { architecture, ZONE_TEXT } from "./buildings";
+import { architecture } from "./buildings";
 import { landscape, vegetation } from "./landscape";
-import { CLOCK_TOWER, clockTower, isMosque, LANDMARK_TEXT, mosqueDetails } from "./landmarks";
-import { LANDMARK_BUILDING_TEXT, landmarkBuilding } from "./landmark-buildings";
+import { buildRoadProfiles, waterwayMesh } from "./bridges";
+import { CLOCK_TOWER, clockTower, isMosque, mosqueDetails } from "./landmarks";
+import { landmarkBuilding } from "./landmark-buildings";
 import { squareFurniture } from "./square-furniture";
 import { marketDetails } from "./market";
 import { waterfrontDetails } from "./waterfront";
@@ -12,8 +13,14 @@ import { boats, streets, traffic } from "./mobility";
 import { bounds, gridConvergence } from "./geography";
 import type { Building } from "./geography";
 import { dataset } from "./dataset";
+import type { TextKey } from "./ui-text";
 
-export type Inspection = { title: string; kind: string; details: string[] };
+export type Inspection = {
+  name: string | undefined;
+  title: TextKey;
+  details: TextKey[];
+  building?: Building;
+};
 export type City = {
   setHour: (hour: number) => void;
   setLayer: (key: string, shown: boolean) => void;
@@ -29,9 +36,13 @@ export async function createCity(
   onInspect: (item: Inspection | null) => void,
 ): Promise<City> {
   const [v, t] = await dataset;
+  const coarsePointer = matchMedia("(pointer: coarse)").matches;
+  const quality = coarsePointer
+    ? { maxPixelRatio: 1.5, antialias: false, shadowSize: 2048, shadowType: T.PCFShadowMap }
+    : { maxPixelRatio: 1.75, antialias: true, shadowSize: 4096, shadowType: T.PCFSoftShadowMap };
   const renderer = new T.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: quality.antialias,
     alpha: false,
     powerPreference: "high-performance",
   });
@@ -42,9 +53,9 @@ export async function createCity(
       memory: { ...renderer.info.memory },
       programs: renderer.info.programs?.length ?? null,
     });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, quality.maxPixelRatio));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.shadowMap.type = quality.shadowType;
   renderer.shadowMap.autoUpdate = false;
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -78,7 +89,11 @@ export async function createCity(
   sun.castShadow = true;
   const land = landscape(v, t),
     build = architecture(v.buildings, land.height, { roads: v.roads, water: v.water, bounds: v.bounds }),
-    trees = vegetation(v, land.height),
+    waterPolygons = [...v.water, ...v.areas.filter((a) => a.kind === "water")],
+    roadProfiles = buildRoadProfiles(v.roads, v.waterways ?? [], land.height, waterPolygons),
+    roads = streets(v.roads, land.height, v.water, v.bounds, v.buildings, roadProfiles),
+    roadSurface = roads.getObjectByName("Street surface"),
+    trees = vegetation(v, land.height, roadSurface instanceof T.Mesh ? roadSurface.geometry : undefined),
     quay = quayLights();
   // Landmark detail rides on the Buildings layer; added after the existing building draws.
   build.group.add(
@@ -90,8 +105,8 @@ export async function createCity(
   );
   const quayGlow = quay.build();
   build.group.add(quayGlow.mesh);
-  const roads = streets(v.roads, land.height, v.water, v.bounds, v.buildings),
-    cars = traffic(v.roads, land.height),
+  land.water.add(waterwayMesh(v.waterways ?? [], waterPolygons, t, land.height));
+  const cars = traffic(v.roads, land.height, roadProfiles),
     fleet = boats(v);
   scene.add(
     land.ground,
@@ -115,7 +130,7 @@ export async function createCity(
   sun.shadow.mapSize.setScalar(
     Math.min(
       renderer.capabilities.maxTextureSize,
-      matchMedia("(pointer: coarse)").matches ? 2048 : 4096,
+      quality.shadowSize,
     ),
   );
   sun.shadow.bias = -0.00017;
@@ -160,8 +175,8 @@ export async function createCity(
         : 1;
     camera.updateProjectionMatrix();
     controls.update();
+    invalidate();
   };
-  home();
   // Measurement-build only (same flag as __gemlikRenderInfo): close-up camera for scripts/browser-check.mjs.
   if (import.meta.env.VITE_EXPOSE_RENDERER_INFO === "1")
     (window as unknown as Record<string, unknown>).__gemlikFocus = (x: number, z: number, zoom: number) => {
@@ -170,6 +185,7 @@ export async function createCity(
       camera.zoom = zoom;
       camera.updateProjectionMatrix();
       controls.update();
+      invalidate();
     };
   function resize() {
     const w = canvas.clientWidth,
@@ -195,10 +211,9 @@ export async function createCity(
     camera.top = fitHeight / 2;
     camera.bottom = -fitHeight / 2;
     camera.updateProjectionMatrix();
+    invalidate();
   }
   const observer = new ResizeObserver(resize);
-  observer.observe(canvas);
-  resize();
   const layers: Record<string, T.Object3D> = {
     buildings: build.group,
     roads,
@@ -317,6 +332,7 @@ export async function createCity(
       .lerp(sun.color, goldLight)
       .multiplyScalar(0.55 + 0.45 * goldLight + 0.5 * gold);
     land.uniforms.daylight.value = daytime;
+    cars.setDaylight(daytime);
     build.walls.emissiveIntensity = 1.25 * (1 - daytime);
     quayGlow.setStrength(1 - T.MathUtils.smoothstep(vertical, -0.13, 0.065));
     if (
@@ -326,8 +342,8 @@ export async function createCity(
       renderer.shadowMap.needsUpdate = true;
       lastShadowAngle = angle;
     }
+    invalidate();
   }
-  setHour(14);
   let downX = 0,
     downY = 0,
     dragged = false;
@@ -361,46 +377,64 @@ export async function createCity(
       return;
     }
     const item = hit.object.userData.owners[hit.faceIndex] as Building;
-    const provenance = item.heightSource.replace(/[_-]/g, " ");
-    const mosque = isMosque(item);
     if (item.id === CLOCK_TOWER.id) {
       onInspect({
-        title: item.name || "Clock tower",
-        kind: LANDMARK_TEXT.clockKind,
-        details: [LANDMARK_TEXT.clockSource, LANDMARK_TEXT.clockHeight, LANDMARK_TEXT.clockDetail],
+        name: item.name,
+        title: "clockTower",
+        details: ["clockSource", "clockHeight", "clockDetail"],
       });
       return;
     }
+    const mosque = isMosque(item),
+      landmark = landmarkBuilding(item),
+      zone = build.zones.get(item.id),
+      id = item.id.split("/")[0];
+    const details: TextKey[] = ["proceduralRoof"];
+    if (zone && !landmark) details.push(zone);
+    if (mosque) details.push("mosqueDetail");
+    if (landmark) details.push("artDirection");
+    if (landmark?.glass) details.push("shoppingCentre");
+    if (id === "w1378080523") details.push("domedMosque");
+    if (landmark?.detail === "hall") details.push("marketHall");
+    if (landmark?.detail === "mural") details.push("muralWall");
+    if (landmark?.detail === "front") details.push("waterfrontRow");
+    if (id === "84eeb7c3-4583-4bad-81ec-08a67e827835") details.push("waterfrontCafe");
     onInspect({
-      title: item.name || (mosque ? LANDMARK_TEXT.mosque : "Building"),
-      kind: "Building footprint",
-      details: [
-        item.source + " · " + item.id,
-        item.height.toFixed(1) + " m · " + provenance + " height",
-        "Procedural roof and facade",
-        ...(build.zones.has(item.id) && !landmarkBuilding(item) ? [ZONE_TEXT[build.zones.get(item.id)!]] : []),
-        ...(mosque ? [LANDMARK_TEXT.mosqueDetail] : []),
-        ...(landmarkBuilding(item) ? [LANDMARK_BUILDING_TEXT.artDirection] : []),
-        ...(landmarkBuilding(item)?.glass ? [LANDMARK_BUILDING_TEXT.shoppingCentre] : []),
-        ...(item.id.split("/")[0] === "w1378080523" ? [LANDMARK_BUILDING_TEXT.domedMosque] : []),
-        ...(landmarkBuilding(item)?.detail === "hall" ? [LANDMARK_BUILDING_TEXT.marketHall] : []),
-        ...(landmarkBuilding(item)?.detail === "mural" ? [LANDMARK_BUILDING_TEXT.muralWall] : []),
-        ...(landmarkBuilding(item)?.detail === "front" ? [LANDMARK_BUILDING_TEXT.waterfrontRow] : []),
-        ...(item.id.split("/")[0] === "84eeb7c3-4583-4bad-81ec-08a67e827835" ? [LANDMARK_BUILDING_TEXT.waterfrontCafe] : []),
-      ],
+      name: item.name,
+      title: mosque ? "mosque" : "building",
+      details,
+      building: item,
     });
   };
   canvas.addEventListener("pointerdown", down);
   canvas.addEventListener("pointermove", move);
   canvas.addEventListener("pointerup", up);
   let elapsed = 0,
-    prev = performance.now(),
-    frame = 0;
+    prev: number | undefined,
+    frame: number | undefined;
+  function invalidate() {
+    if (frame === undefined && !document.hidden) frame = requestAnimationFrame(tick);
+  }
+  function pause() {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+    prev = undefined;
+  }
+  function onVisibilityChange() {
+    if (document.hidden) pause();
+    else invalidate();
+  }
+  function onContextRestored() {
+    renderer.shadowMap.needsUpdate = true;
+    invalidate();
+  }
   const tick = (now: number) => {
-    frame = requestAnimationFrame(tick);
-    const dt = Math.min(0.15, Math.max(0, (now - prev) / 1000));
-    prev = now;
-    if (document.hidden) return;
+    frame = undefined;
+    if (document.hidden) {
+      pause();
+      return;
+    }
+    const dt = prev === undefined ? 0 : Math.min(0.15, Math.max(0, (now - prev) / 1000));
     elapsed += dt;
     controls.update();
     // Bound panning by translating the camera with the orbit target.
@@ -415,14 +449,23 @@ export async function createCity(
     if (fleet.group.visible) fleet.update(elapsed);
     land.uniforms.uTime.value = elapsed;
     renderer.render(scene, camera);
+    if (land.water.visible || fleet.group.visible || cars.group.visible) invalidate();
+    prev = frame === undefined ? undefined : now;
   };
-  frame = requestAnimationFrame(tick);
+  controls.addEventListener("change", invalidate);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
+  home();
+  observer.observe(canvas);
+  resize();
+  setHour(14);
   return {
     setHour,
     setLayer: (key, shown) => {
       if (key === "shadows") sun.castShadow = shown;
       else if (layers[key]) layers[key].visible = shown;
       renderer.shadowMap.needsUpdate = true;
+      invalidate();
     },
     zoom: (factor) => {
       camera.zoom = T.MathUtils.clamp(
@@ -431,6 +474,7 @@ export async function createCity(
         controls.maxZoom,
       );
       camera.updateProjectionMatrix();
+      invalidate();
     },
     reset: home,
     orientNorth: () => {
@@ -443,6 +487,7 @@ export async function createCity(
         controls.target.z + run * cosGamma,
       );
       controls.update();
+      invalidate();
     },
     focus: (where) => {
       home();
@@ -455,11 +500,15 @@ export async function createCity(
       camera.zoom = 1.8;
       camera.updateProjectionMatrix();
       controls.update();
+      invalidate();
     },
     dispose: () => {
-      cancelAnimationFrame(frame);
+      pause();
       observer.disconnect();
+      controls.removeEventListener("change", invalidate);
       controls.dispose();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       canvas.removeEventListener("pointerdown", down);
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerup", up);

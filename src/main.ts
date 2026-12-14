@@ -1,9 +1,11 @@
 import { dataset } from "./dataset";
 import type { Point } from "./geography";
 import "./style.css";
-import { UI_TEXT } from "./ui-text";
+import { initialLanguage, rememberLanguage } from "./language";
 import { createCity } from "./scene";
 import type { Inspection } from "./scene";
+import { UI_FORMAT, UI_TEXT } from "./ui-text";
+import type { TextKey } from "./ui-text";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -21,15 +23,19 @@ function icon(name: string) {
 document.querySelectorAll<HTMLElement>("[data-icon]").forEach((el) => {
   el.outerHTML = icon(el.dataset.icon!);
 });
+let language = initialLanguage();
+let status: TextKey = "loading";
+let currentInspection: Inspection | null = null;
+let renderCoverage: (() => void) | undefined;
 let city: Awaited<ReturnType<typeof createCity>> | undefined;
 const layerDefs = [
-  ["Buildings", "#c6a183", ["buildings"]],
-  ["Street network", "#abae9f", ["roads"]],
-  ["Green spaces", "#91ac72", ["parks", "vegetation"]],
-  ["Sea & boats", "#70a8a8", ["water", "boats"]],
-  ["Road traffic", "#c79260", ["traffic"]],
+  ["buildings", "#c6a183", ["buildings"]],
+  ["streetNetwork", "#abae9f", ["roads"]],
+  ["greenSpaces", "#91ac72", ["parks", "vegetation"]],
+  ["seaBoats", "#70a8a8", ["water", "boats"]],
+  ["traffic", "#c79260", ["traffic"]],
 ] as const;
-const layerButtons = layerDefs.map(([title, color, keys]) => {
+const layerButtons = layerDefs.map(([, color, keys]) => {
   const button = document.createElement("button");
   button.className = "layer";
   button.setAttribute("role", "switch");
@@ -37,7 +43,6 @@ const layerButtons = layerDefs.map(([title, color, keys]) => {
   button.innerHTML =
     '<span class="chip"></span><span></span><span class="switch"></span>';
   button.style.setProperty("--c", color);
-  button.children[1].textContent = title;
   button.onclick = () => {
     const value = button.getAttribute("aria-checked") !== "true";
     button.setAttribute("aria-checked", String(value));
@@ -48,7 +53,8 @@ const layerButtons = layerDefs.map(([title, color, keys]) => {
 });
 const hour = byId<HTMLInputElement>("hour");
 let t = 14,
-  timer: number | undefined;
+  timer: number | undefined,
+  playing = false;
 function updateHour(value: number) {
   t = value;
   hour.value = String(t);
@@ -58,34 +64,46 @@ function updateHour(value: number) {
     .join(":");
   city?.setHour(t);
 }
-function stopCycle() {
+function syncCycleTimer() {
   clearInterval(timer);
-  timer = undefined;
-  byId("cycle").innerHTML = icon("play") + "<span>Play day cycle</span>";
-  byId("cycle").setAttribute("aria-pressed", "false");
+  timer = playing && !document.hidden
+    ? window.setInterval(() => {
+        if (!document.hidden) updateHour((t + 0.05) % 24);
+      }, 150)
+    : undefined;
+}
+document.addEventListener("visibilitychange", syncCycleTimer);
+const cycle = byId("cycle");
+function renderCycle() {
+  cycle.innerHTML = icon(playing ? "pause" : "play") + "<span></span>";
+  cycle.lastElementChild!.textContent = UI_TEXT[language][playing ? "pauseCycle" : "playCycle"];
+  cycle.setAttribute("aria-pressed", String(playing));
+}
+function stopCycle() {
+  playing = false;
+  syncCycleTimer();
+  renderCycle();
 }
 hour.oninput = () => {
   stopCycle();
   updateHour(+hour.value);
 };
-byId("cycle").onclick = () => {
-  if (timer !== undefined) {
+cycle.onclick = () => {
+  if (playing) {
     stopCycle();
     return;
   }
-  byId("cycle").innerHTML = icon("pause") + "<span>Pause day cycle</span>";
-  byId("cycle").setAttribute("aria-pressed", "true");
-  timer = window.setInterval(() => updateHour((t + 0.05) % 24), 150);
+  playing = true;
+  renderCycle();
+  syncCycleTimer();
 };
 byId("north").onclick = () => city?.orientNorth();
 byId("plus").onclick = () => city?.zoom(1.25);
 byId("minus").onclick = () => city?.zoom(0.8);
 byId("reset").onclick = () => city?.reset();
 const dialog = byId<HTMLDialogElement>("dataDialog");
-byId("iskeleProvenance").textContent = UI_TEXT.iskeleProvenance.en;
 for (const id of ["credits", "sources", "footSources"])
   byId(id).onclick = () => dialog.showModal();
-byId("buildStamp").textContent = `${UI_TEXT.build} ${__BUILD_TIME__}`;
 dialog.querySelector<HTMLButtonElement>(".close")!.onclick = () =>
   dialog.close();
 dialog.onclick = (e) => {
@@ -113,23 +131,77 @@ byId("city").addEventListener("pointerdown", () => {
   byId("mobileControls").setAttribute("aria-expanded", "false");
 });
 function inspect(item: Inspection | null) {
+  currentInspection = item;
+  const text = UI_TEXT[language];
   const card = byId("inspection");
   card.replaceChildren();
   card.hidden = !item;
   if (!item) return;
   const close = document.createElement("button");
-  close.setAttribute("aria-label", "Close feature");
+  close.setAttribute("aria-label", text.closeFeature);
   close.innerHTML = icon("x");
   close.onclick = () => inspect(null);
   const name = document.createElement("h3");
-  name.textContent = item.title;
+  name.textContent = item.name || text[item.title];
   card.append(close, name);
-  for (const line of item.details) {
+  const details = item.details.map((key) => text[key]);
+  if (item.building) {
+    const { source, id, height, heightSource } = item.building;
+    const provenance = heightSource === "mapped" ? text.mappedHeight
+      : heightSource === "estimated from mapped floors" ? text.floorsHeight
+      : heightSource === "estimated" ? text.estimatedHeight
+      : text.unknownHeight;
+    const metres = height.toLocaleString(language, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      useGrouping: false,
+    });
+    details.unshift(`${source} · ${id}`, `${metres} m · ${provenance}`);
+  }
+  for (const line of details) {
     const p = document.createElement("p");
     p.textContent = line;
     card.append(p);
   }
 }
+const languageButtons = { tr: byId("languageTr"), en: byId("languageEn") };
+function renderLanguage() {
+  const text = UI_TEXT[language];
+  document.documentElement.lang = language;
+  document.querySelectorAll<HTMLElement>("[data-text]").forEach((el) => {
+    el.textContent = text[el.dataset.text as TextKey];
+  });
+  for (const [key, attribute] of [
+    ["label", "aria-label"],
+    ["title", "title"],
+    ["description", "content"],
+  ]) {
+    document.querySelectorAll<HTMLElement>(`[data-${key}]`).forEach((el) => {
+      el.setAttribute(attribute, text[el.dataset[key] as TextKey]);
+    });
+  }
+  for (const [key, button] of Object.entries(languageButtons)) {
+    button.setAttribute("aria-pressed", String(key === language));
+  }
+  layerDefs.forEach(([title], i) => {
+    layerButtons[i].children[1].textContent = text[title];
+  });
+  byId("buildStamp").textContent = `${text.build} ${__BUILD_TIME__}`;
+  byId("status").textContent = text[status];
+  renderCycle();
+  renderCoverage?.();
+  if (currentInspection) inspect(currentInspection);
+}
+for (const key of ["tr", "en"] as const) {
+  languageButtons[key].onclick = () => {
+    rememberLanguage(key);
+    if (language === key) return;
+    language = key;
+    renderLanguage();
+  };
+}
+renderLanguage();
+
 async function overview() {
   const [v, dem] = await dataset;
   const canvas = byId<HTMLCanvasElement>("locator");
@@ -168,31 +240,36 @@ async function overview() {
   const [w, s, e, n] = v.bbox,
     midLat = (s + n) / 2,
     area = v.meta.areaM2 / 1e6;
-  byId("coverage").textContent = area.toFixed(2) + " km² study area";
-  byId("summary").textContent =
-    v.buildings.length.toLocaleString() +
-    " building footprints · " +
-    v.roads.length.toLocaleString() +
-    " road segments · " +
-    dem.validSamples.toLocaleString() +
-    " elevation samples";
   const provenance = document.createElement("p");
-  provenance.textContent =
-    v.meta.attribution + " Overture release " + v.meta.overtureRelease + ".";
   dialog.querySelector("article")!.append(provenance);
   const estimate = document.createElement("p");
   const heightSources = v.meta.heightSources;
   const estimatedHeights = (heightSources.estimated ?? 0) +
     (heightSources["estimated from mapped floors"] ?? 0);
-  estimate.textContent =
-    estimatedHeights.toLocaleString() +
-    " displayed building heights are estimated in this extract.";
   dialog.querySelectorAll("article")[2].append(estimate);
   const credit = document.createElement("p");
   credit.textContent = dem.credit;
   dialog.querySelectorAll("article")[1].append(credit);
-  document.querySelector<HTMLElement>(".coords")!.textContent =
-    midLat.toFixed(4) + "° N  /  " + ((w + e) / 2).toFixed(4) + "° E";
+  renderCoverage = () => {
+    const format = UI_FORMAT[language];
+    const text = UI_TEXT[language];
+    const integer = new Intl.NumberFormat(language);
+    const decimal = (digits: number) => new Intl.NumberFormat(language, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+    const coordinates = decimal(4);
+    byId("coverage").textContent = format.coverage(decimal(2).format(area));
+    byId("summary").textContent = format.summary(
+      integer.format(v.buildings.length), integer.format(v.roads.length),
+      integer.format(dem.validSamples),
+    );
+    provenance.textContent = `${v.meta.attribution} ${format.overtureRelease(v.meta.overtureRelease)}`;
+    estimate.textContent = format.estimatedCount(integer.format(estimatedHeights));
+    document.querySelector<HTMLElement>(".coords")!.textContent =
+      `${coordinates.format(midLat)}° ${text.northCoordinate}  /  ${coordinates.format((w + e) / 2)}° ${text.eastCoordinate}`;
+  };
+  renderCoverage();
 }
 overview().catch((e) => console.error("Coverage summary unavailable", e));
 createCity(byId<HTMLCanvasElement>("city"), inspect)
@@ -210,7 +287,7 @@ createCity(byId<HTMLCanvasElement>("city"), inspect)
     byId("status").hidden = true;
   })
   .catch((error) => {
-    byId("status").textContent =
-      "The 3D model could not load. Check WebGL support and reload.";
+    status = "loadError";
+    byId("status").textContent = UI_TEXT[language][status];
     console.error(error);
   });

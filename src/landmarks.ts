@@ -9,16 +9,6 @@ import clockTowerData from "./clock-tower.json";
 // are mapped; domes, minarets, planks, piles and railings are estimated, seeded from hash(id) (rule 13) and never
 // presented as surveyed (rule 8).
 
-// Single place for user-visible landmark text (rule 16: Turkish translations go here with the other UI strings).
-export const LANDMARK_TEXT = {
-  mosque: "Mosque",
-  mosqueDetail: "Dome and minaret(s): estimated detail, not mapped",
-  clockKind: "Landmark (OSM point)",
-  clockSource: "OpenStreetMap · n11278530111 (mapped position, tagged as memorial)",
-  clockHeight: "~13 m · estimated height",
-  clockDetail: "Clock tower (identified from owner-supplied reference photographs): detail estimated, not mapped",
-};
-
 // "Saat Kulesi": OSM node n11278530111 (historic=memorial; the owner's reference photographs show a clock tower).
 // vectors.json carries no point features, so the position is placed from the node's lat/lon with the project
 // projection (UTM 35N minus the projected bbox centre 29.154 E / 40.431 N; same maths as pipeline/vectors.py `local`):

@@ -43,13 +43,13 @@ Consequences: every push to `main` publishes immediately, including any change t
 - Sea polygon from the OSM coastline with a custom shader (noise swell, glints, shore tint from a blurred mask, day/night tint).
 - Extruded buildings with flat, hip, gable or shed roofs, a 14-style facade atlas, pastel-extended wall colours, night window glow, rooftop props (chimneys, tanks, solar heaters) when zoomed in; click-to-inspect card (source, id, height and provenance).
 - Road ribbons draped on terrain (class colours, shoulders, dashed centre lines); parks, grass, pedestrian zone and pier draped; procedural trees in green areas.
-- Up to 100 instanced cars, up to 12 boats, animated water.
+- Up to 100 instanced cars, up to 12 instanced boats, animated water.
 - Real solar model for today's date (azimuth, elevation, colour grading, sky, ambient, hand-tuned night). Time slider in 15-min steps, Türkiye time, starts at 14:00; day-cycle button (24 h in about 72 s).
 - Layer toggles (buildings, streets, green spaces, sea and boats, traffic); data-sources dialog with attribution and the count of estimated heights.
 - Balık Pazarı market pass (ESTIMATED art direction from owner-supplied reference photographs, appearance only; `market.ts`, `landmark-buildings.ts`): timber-frame and oriel houses, the salmon mosque look, paving, cafe pavilions, trees, the vaulted covered market. Placement: `node scripts/square-placement.mjs --market` reports 0 building, carriageway or sea violations on 331 instances (last re-run after the polish pass). Not verified on real GPU, iOS or at night. Vault ribs use an oriented bounding box, so they can overhang non-rectangular footprints (unvalidated).
-- Waterfront pass (ESTIMATED, owner-supplied reference photographs, appearance only; `waterfront.ts`): pier head hall, lamps, benches, moored ferry and small boats, rock armour, quay paving, cafe kiosks, parked cars and ~22 art-directed apartment blocks with awnings and balconies. Placement: `node scripts/square-placement.mjs --waterfront` (0 building / carriageway / sea violations except flagged pier items); desktop SwiftShader 156 calls / 267,447 triangles. Not verified: real GPU, iOS, night look; the static ferry can be crossed by the roaming boats.
+- Waterfront pass (ESTIMATED, owner-supplied reference photographs, appearance only; `waterfront.ts`): pier head hall, lamps, benches, moored ferry and small boats, rock armour, quay paving, cafe kiosks, parked cars and ~22 art-directed apartment blocks with awnings and balconies. Placement: `node scripts/square-placement.mjs --waterfront` (0 building / carriageway / sea violations except flagged pier items); desktop SwiftShader 156 calls / 267,447 triangles. Real GPU, iOS and night appearance remain unverified for this pass. P1.3 now reserves a clearance area around the mapped pier for moored vessels.
 - The study area now includes D575, Gemlik Kavşağı and the Hisar approach described in `DATA_SOURCES.md` §1. The full city-centre boundary remains open under O1.
-- Open features: Turkish UI, real weather and current-time start.
+- Turkish and English UI with browser-language defaults, a TR/EN control and a saved language preference. Real weather and current-time start are open.
 
 See `DATA_SOURCES.md` §1 and §3 for dataset coverage and how mapped, estimated and simulated features are represented.
 
@@ -59,34 +59,54 @@ Severity: **H** visible or accuracy defect with a clear fix, **M** quality or ri
 
 ### Geographic accuracy
 
-- **G1 (H) Building heights are fake.** Every height is a hash of the ID (6.2, 9.3, 12.4 or 15.5 m). No OSM building has `height`, `building:levels` or `roof:shape`, and no Overture record used carried a height. Skyline and shadows do not reflect Gemlik. Research phase approved (D5); no source chosen.
+- **G1 (H) Most building heights are estimated.** The December 2026 extract has 5,959 fallback estimates (6.2, 9.3, 12.4 or 15.5 m), 7 heights estimated from mapped floors and 1 mapped height. The first extract relied entirely on fallback estimates. Skyline and shadows remain illustrative. Research is approved (D5) and the source decision is open.
 - **G2 (H, fixed in data, P1.2) Residential streets too wide.** The old `residential` default was 5.2 m plus fixed 0.62 m shoulders per side (134 segments, 15.3 km, about 70 % of the network). The current widths use class defaults, a clearance cap and width-aware shoulders (`DATA_SOURCES.md` §3). The unique overlap area measured by `scripts/road_building_overlap.py` fell from 5,607.8 to 364.4 m² for the road alone and from 10,710.2 to 637.4 m² with the old and current shoulder rules. The historical figures of 5,628 m² and 10,793 m² sum individual pair areas. Road-only overlap fell from 803 to 141 pairs. The earlier 5,379 m² / 562 pair figure used a different threshold and could not be reproduced. These simplified width buffers exclude decorative promenade widening. Residual overlap occurs where footprints sit within about 1 m of a centreline. `traffic()` selects car routes by road class (133 routes, 18.6 km, 100 cars, versus 129 routes and 18.4 km before P1.2). Vehicles use streets at least 1.275 m wide, the minimum scaled car body width. Cars on streets narrower than 2.4 m are slimmed, and their lateral offset is limited so the body fits on straight narrow segments. The owner accepted the 93.5 % reduction in unique road-only overlap. In Chrome 158 on an Apple M3, desktop and coarse-pointer mobile emulation showed a car on the 2 m strip of `w50447350/0` and a simulated car partially occluded by a tree on the marked 6.5 m tertiary road `w260920447/0`. Residential (2.1 m median) and living_street (2.4 m, below its 3.5 m default) are narrower than service (3.8 m, uncapped), an accepted result. With 65 of 134 residential segments at the 2.0 m floor, that median may reflect footprint-to-centreline misregistration or dense frontage. The cause remains unverified.
 - **G3 (M) Terrain is a 30 m DSM resampled to 25 m.** It includes roofs and canopy, is flat zero over the sea (786 of 1,849 samples) and interpolates across the shore, so coastal ground slopes artificially. Building bases use the centroid height; buildings on slopes are not terraced.
-- **G4 (M) Bridges, culverts and canal/ditch ignored.** 10 bridge ways and 1 culvert are draped on terrain; the canal/ditch is not drawn.
+- **G4 (M, P2.4 in progress) Bridge and inland water rendering.** The December 2026 regenerated extract preserves grade fields on 35 of 880 road segments, including 32 bridges and 1 road tunnel, and adds 8 linear waterways, including 4 culverts. Road geometry and widths are unchanged. Bridge decks, approaches and surface waterways are implemented. Estimated profiles do not establish surveyed clearances. The D575 crossing was checked on desktop and emulated mobile. The ditch was checked on desktop. At Karsak, inland water now follows the DEM triangle grid and renders with the Water layer. The follow-up confirmed the fix in both browser profiles (capture set `shots-1797188626762`).
 - **G5 (M, fixed, P1.6) Grid north ≠ true north** (γ = +1.397° at the origin). Now `orientNorth()` and the sun azimuth are corrected using `gridConvergence()` (`docs/ARCHITECTURE.md` §3; numeric check `scripts/grid_convergence.py`). Not visually verified (SwiftShader policy): shadow/N alignment needs a browser look.
-- **G6 (M) Tiny and clipped footprints render as full buildings:** 27 OSM footprints < 10 m², 10 < 4 m² (sheds, clipping slivers such as `r18998059`).
+- **G6 (M, P1.7) Tiny and clipped footprints.** The December 2026 footprint cleanup reduced 5,974 buildings to 5,967 (5,705 OSM and 262 Overture), removing 2 narrow boundary fragments and 5 tiny, thin interior OSM footprints. The cleanup also reports 2 degenerate pieces that the previous pipeline already skipped and suppresses 8 Overture replacements. Retained attributes are unchanged. Two compact footprints below 4 m² remain. Wider partial buildings can still occur at study edges.
 - **G7 (L) Sea level is a constant 0.32 m** above the datum; the sea polygon has 38 vertices.
 - **G8 (L) Floor-height inconsistency:** pipeline fallback 3.1 m/floor, mapped floors 3.0 m/floor, facade `round(h / 3.1)`.
 - **G9 (L) Landmarks partly modelled:** the 6 tagged mosques (dome/minaret detail), the clock tower, the shopping centre (art override, glass/V-frame) and the pier have procedural detail; school(s) are still plain boxes. The covered market (Kapalı Çarşı, `w1378077445`) has an estimated flat roof with barrel-vault ribs on a mapped footprint.
 
 ### Simulation and rendering bugs *(code)*
 
+The 2026-12-13 integrated browser check used Chrome on an Apple M3 at 1440 × 900 and a coarse-pointer mobile emulation at 390 × 844. It covered day and night, D575, data dialog provenance, and desktop checks of layer toggles, the pier, trees and ditch. Captures are in `.harness/artifacts/CITY-20261213T185401Z/shots-1797188493880/`. Physical mobile devices remain unverified.
+
 - **S1 (H) Stale shadows for moving objects.** Fixed in code (owner choice B, 2026-12-09): cars no longer cast shadows, so nothing that moves casts one. `shadowMap.autoUpdate = false` stays. Browser verification done 2026-12-09 (desktop + mobile on preview; see TASKS.md P1.1); not verified on iOS Safari, real GPU, other hours or 1280×720.
-- **S2 (M) Boats move in reverse.** Each boat oscillates along a fixed heading without turning, so half the time it travels stern-first; peak speed is only about 0.1–0.4 m/s. 12 boats × 3 meshes = 36 non-instanced draw calls.
-- **S3 (M) Cars teleport and ignore the network.** Position wraps with `% total` at the end of each way; no junctions, braking, signals or night headlights; bridges are draped on terrain.
-- **S4 (M) Trees may spawn on buildings or roads.** Seeds ignore buildings (482 m² of park/grass is covered by buildings, *computed*) and paths. Tree count not measured (estimated 100–150).
+- **S2 (M, P1.3) Boats moved stern-first.** Boats now follow continuous bow-first loops with clearance from shore, piers and other loops.
+- **S3 (M, P1.4) Visible car resets.** Cars now continue along aligned routes at shared vertices or fade at unmatched endpoints before restarting. Headlights are simulated at dusk and at night. Sharp intersection turns, signals and braking remain outside the simulation.
+- **S4 (M, P1.5) Procedural trees could overlap buildings or paths.** Placement now screens tree crowns against building footprints, pedestrian areas and the rendered street mesh. This check covers seeded area-fill trees.
 - **S5 (L) Night look is uniform:** partly mitigated: windows now vary per building/window (seeded) and a night sky gradient exists (see `docs/ARCHITECTURE.md` §5); the quay, pier and plaza now have simulated lamp glow at dusk and at night.
 - **S6 (L) Roofs are gable for every non-flat building** including sheds; `roof:shape` is read but only `flat` is honoured.
 - **S7 (L) The two inland water polygons are flat colour** while the sea is animated.
 - **Saat Kulesi roundabout markings.** Fixed in code within 38 m of the tower. The roundabout and merging approaches omit procedural centre and edge markings and have flush asphalt shoulders. The İskele plaza, furnishings and facade details are artistic estimates (see DATA_SOURCES.md §3).
 
-### Performance and compatibility *(code; unmeasured; no targets approved, see O3)*
+### Performance and compatibility
 
-- **F1 (M) Always-on rendering.** `requestAnimationFrame` renders every frame even when idle; the day-cycle `setInterval` runs in hidden tabs.
-- **F2 (M) Likely mobile cost drivers** (geometry is light, roughly 100–150 k triangles estimated): MSAA with pixel ratio up to 1.75, PCF-soft 4096² shadow map (2048² on coarse pointers), ACES tone mapping. Draw calls roughly 130–160 (estimate). Needs a measured baseline (first software-GL numbers: `docs/baseline/README.md`; real-GPU/mobile still open).
+- **F1 (P4.1) Idle and hidden rendering.** The scene renders on demand after camera motion settles with sea, boats and traffic hidden. Hiding the tab pauses animation frames and the day-cycle timer.
+- **F2 (P4.2, P4.4) Renderer cost.** Coarse pointers use a lower-cost quality profile (see `docs/ARCHITECTURE.md` §5). The 12 moving boats share three draw calls. Reference profiles and comparison metrics are recorded under O3 in `docs/PROJECT_DECISIONS.md`.
 - **F3 (M) Browser risks to test:** `CanvasRenderingContext2D.filter = "blur()"` is used for the shoreline mask and contact shadow (Safari/iOS support *not verified*; the shoreline mask now has a feature-tested down/up-scale fallback in `landscape.ts`, also unverified on iOS Safari; the contact-shadow blur has no fallback); WebGL2 required with only a generic error message; `100dvh`, `<dialog>`, `viewport-fit=cover` need an iOS check.
-- **F4 (M) Scale ceiling.** All geometry is built on the main thread from one monolithic JSON (no worker, tiles, LOD, binary format). Fine for 1.8k buildings, not for the whole city center. Startup time not measured.
+- **F4 (M) Scale ceiling.** All geometry is built on the main thread from one monolithic JSON (no worker, tiles, LOD, binary format). The architecture was sized for the original 1.8k-building extract. Startup samples for the current extract are below.
 - **F5 (L) Single 568 KB JS chunk** (gzip not measured); icons inlined via `import.meta.glob`.
+
+#### Performance comparison (2026-12-14)
+
+Single before-and-after samples from working-tree builds served by `vite preview` with `VITE_EXPOSE_RENDERER_INFO=1` in Chrome 158.0.8127.108 on a native M3. Profiles follow O3. Desktop used English (`en-US`, 1440×900, DPR 1). Mobile used Turkish (`tr-TR`, Chrome emulation at 390×844, DPR 2, coarse pointer).
+
+| Metric | Desktop before → after | Mobile before → after |
+| --- | ---: | ---: |
+| Draw calls | 384 → 351 | 370 → 343 |
+| Triangles | 1,267,447 → 1,267,447 | 1,535,333 → 1,535,805 |
+| Median / p95 frame interval (ms) | 16.5 / 25.1 → 16.6 / 25.2 | 8.3 / 8.9 → 8.3 / 9.0 |
+| Time to ready (ms) | 1,498 → 1,487 | 1,324 → 2,976 |
+| JS heap proxy (MB) | 248 → 246 | 261 → 251 |
+| Transfer size (bytes) | 772,562 → 776,563 | 709,978 → 713,979 |
+| Extra renders while static (count / window) | 60 / 502 ms → 0 / 504 ms | 60 / 502 ms → 0 / 503 ms |
+
+Frame intervals use 35 animation-frame intervals. Time to ready is measured from navigation start until the loading status is hidden, the summary is nonempty and the first render has run. Transfer size sums navigation and resource `transferSize`. One zoom action woke exactly one frame in each static profile after the change. The mobile backing canvas width dropped from 682 px to 585 px and multisample antialiasing was disabled. Mobile took longer to reach ready in the first after sample (2,976 ms) and in a repeat (1,778 ms, `compare-1797236837063`). The cause is unconfirmed. A deterministic test with mocked visibility events, animation frames and timers verified the pause and resume path. A native Chrome same-window tab switch confirmed that the displayed time and rendered frame count held steady for 600 ms with `document.hidden=true` and resumed when the tab became visible. Physical-device tests remain deferred under O3.
+
+Screenshots are in `.harness/artifacts/PERF-20261214T075722Z/` under `compare-1797235808224/before-*` and `compare-1797236190868/after-*`.
 
 ### Code quality and tooling
 
@@ -95,7 +115,7 @@ Severity: **H** visible or accuracy defect with a clear fix, **M** quality or ri
 - **T3 (M) Type debt:** `Vectors.outline` and `Road.access` accessed through casts; `trees` lacks an id; `Vectors.meta` is partial; unused API (`City.focus`, `City.dispose`, `"shadows"` layer).
 - **T4 (M) UI/DOM coupling:** `main.ts` appends dialog text via `querySelectorAll("article")[1|2]`, tying it to `index.html` order.
 - **T5a (L, 2026-12-10) Promenade follow-ups done:** drawn promenade band widened to an estimated ~5 m (data unchanged, clamped to sea/buildings), layered road strips separated to ≥0.04 m against z-fighting, build-stamp label moved to `src/ui-text.ts`, clock-tower constant shared via `src/clock-tower.json` (footprint checked with `scripts/clock_tower_overlap.py`: 0 building/road overlaps). SwiftShader only; real-GPU z-fighting not verified.
-- **T5 (M) English-only UI** (`lang="en"`, strings hard-coded in `index.html`, `main.ts` and `scene.ts`), no `prefers-reduced-motion`, no keyboard-accessible inspection. Turkish is required (D6).
+- **T5 (M) Localisation and accessibility.** Chrome checks verified English and Turkish defaults, switching through TR/EN and preference persistence after reload (P1.10, P7.1, O7). Both languages fit without horizontal overflow at 320, 721, 768 and 800 px in Chrome. Reduced-motion support and keyboard-accessible inspection remain open.
 - **T6 (M) Pipeline robustness:** OSM and DEM caches never expire and OSM/Overture files carry no checksum; shells out to `curl` and the `overturemaps` binary; OSM API bbox limits force subdivision for larger areas (Overpass would suit the city-center scope better); the staging directory is created inside `public/`, so an interrupted run can leave temp files there; README coverage table is maintained by hand.
 - **T7 (L) Hygiene:** 334 MB `.venv`, redundant `.cache` copies (byte-identical to `public/data/vectors.json`), empty `scripts/`, `.ruff_cache` without config.
 
@@ -105,4 +125,4 @@ README coverage numbers match the generated data (bbox, 1,000,691 m², 430,336 m
 
 ## 6. Not yet known (needs measurement)
 
-Frame time and memory on desktop and real phones; startup time (JSON parse plus mesh generation); gzip/brotli transfer size; behaviour on iOS Safari and Android browsers; visual overlap problems beyond the geometry QA; how real building heights compare with the 6–15 m estimate; whether the deployed site renders correctly in a browser.
+Performance across physical phones, time spent separately on JSON parsing and mesh generation, gzip and Brotli transfer sizes on the deployed site, behavior on iOS Safari and Android browsers, visual overlap beyond the geometry QA, actual building heights, and live rendering on GitHub Pages.
