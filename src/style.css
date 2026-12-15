@@ -41,7 +41,7 @@ button {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible {
-  outline: 3px solid #cf903b;
+  outline: 3px solid #8a5316;
   outline-offset: 3px;
 }
 button {
@@ -197,7 +197,7 @@ output {
   letter-spacing: -3.8px;
 }
 .heading-period {
-  color: #658953;
+  color: #4e7240;
 }
 .intro p {
   margin: 0;
@@ -256,6 +256,35 @@ output {
   width: 13px;
   height: 13px;
 }
+#weather {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+#weather button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 47px;
+  padding: 4px 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #f2f5eb;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+#weather button[aria-pressed="false"]:hover {
+  background: #e8eee2;
+}
+#weather button[aria-pressed="true"] {
+  border-color: var(--green);
+  background: var(--green);
+  color: #fff;
+}
 .layer {
   display: flex;
   width: 100%;
@@ -275,7 +304,7 @@ output {
   width: 27px;
   height: 16px;
   border-radius: 12px;
-  background: #bcc2b7;
+  background: #6f796d;
   position: relative;
   margin-left: auto;
 }
@@ -510,6 +539,7 @@ footer button {
 }
 dialog {
   width: min(470px, 92vw);
+  max-height: 85vh;
   max-height: 85dvh;
   background: #f9faf4;
   color: var(--ink);
@@ -654,6 +684,7 @@ a {
     top: 105px;
     left: 10px;
     width: min(290px, 90vw);
+    max-height: calc(100vh - 150px);
     max-height: calc(100dvh - 150px);
     border: 1px solid var(--line);
     border-radius: 8px;
@@ -754,5 +785,61 @@ a {
   }
   .touch-hint {
     display: inline;
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#city:focus-visible {
+  outline: 3px solid #29563f;
+  outline-offset: -4px;
+}
+
+#inspection {
+  background: #fbfcf5;
+  color: var(--ink);
+  max-width: min(290px, calc(100% - 36px));
+  max-height: 55%;
+  overflow: auto;
+  z-index: 1;
+}
+
+#inspection a {
+  display: inline-block;
+  color: #234b35;
+  margin-top: 4px;
+}
+
+#status {
+  max-width: calc(100% - 32px);
+  width: max-content;
+}
+
+.dialog-fallback:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: #1e30295e;
+}
+
+.dialog-fallback dialog[open] {
+  position: static;
+  display: block;
+  overflow: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch::after {
+    transition: none;
   }
 }

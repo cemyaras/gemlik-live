@@ -42,9 +42,9 @@ class VectorCleanupTest(unittest.TestCase):
         def add_way(key, points, tags):
             way = ET.SubElement(doc, "way", id=key)
             for i, (x, z) in enumerate(points):
-                node_id = f"{key}-{i}"
+                node_id = f"{key}0{i}"
                 if i == len(points) - 1 and points[0] == points[-1]:
-                    node_id = f"{key}-0"
+                    node_id = f"{key}00"
                 else:
                     lon, lat = project.transform(ox + x, oy - z, direction="INVERSE")
                     ET.SubElement(doc, "node", id=node_id, lon=str(lon), lat=str(lat))
@@ -59,11 +59,21 @@ class VectorCleanupTest(unittest.TestCase):
             return dict(id=key, geometry=mapping(Polygon(corners)), properties={"sources": sources})
 
         add_way("1", [(0, 0), (0.6, 0), (0.6, 2), (0, 2), (0, 0)], {"building": "yes"})
-        add_way("2", [(5, 0), (6.5, 0), (6.5, 2), (5, 2), (5, 0)], {"building": "yes"})
-        add_way("3", [(0, -10), (5, -10)], {"highway": "secondary", "bridge": "viaduct", "layer": "+1"})
+        add_way("2", [(5, 0), (6.5, 0), (6.5, 2), (5, 2), (5, 0)], {"building": "school"})
+        add_way("3", [(0, -10), (5, -10)], {
+            "highway": "secondary", "bridge": "viaduct", "layer": "+1",
+            "junction": "roundabout", "motor_vehicle": "no", "access": "private", "foot": "yes",
+            "lanes": "2", "surface": "asphalt", "maxspeed": "30", "sidewalk:left": "yes",
+        })
+        crossing = doc.find("node[@id='301']")
+        ET.SubElement(crossing, "tag", k="highway", v="crossing")
+        ET.SubElement(crossing, "tag", k="crossing", v="marked")
         add_way("4", [(2, -12), (2, -5)], {"waterway": "ditch", "tunnel": "culvert", "layer": "-1", "width": "4 ft"})
         add_way("5", [(12, -12), (14, -12), (14, -10), (12, -12)], {"waterway": "canal", "natural": "water"})
         add_way("6", [(12, -10), (13, -11)], {"waterway": "canal", "width": "0", "layer": "unmapped"})
+        add_way("7", [(20, 0), (26, 0), (26, 6), (20, 6), (20, 0)], {
+            "highway": "pedestrian", "area": "yes", "access": "no", "foot": "yes",
+        })
         records = [overture_record("known-duplicate", 10, 12, "w1@1"),
                    overture_record("overlap-duplicate", 0, 0.65),
                    overture_record("larger-building", -9.85, 0.15, z1=20),
@@ -74,16 +84,34 @@ class VectorCleanupTest(unittest.TestCase):
         vectors.validate(result)
         self.assertEqual([b["id"] for b in result["buildings"]], ["w2", "larger-building"])
         self.assertEqual(result["buildings"][0]["overtureId"], "matched")
+        self.assertEqual(result["buildings"][0]["buildingType"], "school")
+        self.assertNotIn("buildingType", result["buildings"][1])
         self.assertEqual(result["meta"]["footprintCleanup"]["overtureSuppressed"], 2)
         self.assertEqual(result["meta"]["footprintCleanup"]["removedBySource"]["OpenStreetMap"]["tinyThin"], 1)
         self.assertEqual(result["roads"][0]["id"], "w3/0")
         self.assertEqual(result["roads"][0]["bridge"], "viaduct")
         self.assertEqual(result["roads"][0]["layer"], 1)
+        road = result["roads"][0]
+        self.assertEqual((road["oneway"], road["access"], road["generalAccess"], road["foot"]),
+                         ("yes", "no", "private", "yes"))
+        self.assertEqual((road["lanes"], road["surface"], road["maxspeed"], road["sidewalk:left"]),
+                         ("2", "asphalt", "30", "yes"))
+        self.assertEqual(road["crossings"], [{"id": "n301", "point": [5, -10], "crossing": "marked"}])
         culvert, canal = result["waterways"]
         self.assertEqual((culvert["id"], culvert["tunnel"], culvert["layer"]), ("w4/0", "culvert", -1))
         self.assertAlmostEqual(culvert["width"], 1.2192)
         self.assertEqual(canal, {"id": "w6/0", "kind": "canal", "path": [[12, -10], [13, -11]]})
         self.assertEqual(result["areas"][0]["id"], "w5")
+        plaza = result["areas"][1]
+        self.assertEqual((plaza["kind"], plaza["generalAccess"], plaza["foot"]), ("pedestrian", "no", "yes"))
+
+    def test_explicit_oneway_overrides_mapped_defaults(self):
+        for implied in ({"highway": "motorway"}, {"highway": "secondary", "junction": "roundabout"}):
+            for tags, expected in ((implied, "yes"), (dict(implied, oneway="no"), "no"),
+                                   (dict(implied, oneway="-1"), "-1")):
+                with self.subTest(tags=tags):
+                    self.assertEqual(vectors.traffic_tags(tags)["oneway"], expected)
+        self.assertEqual(vectors.traffic_tags({"highway": "residential"})["oneway"], "no")
 
     def test_both_validators_reject_bad_grade_waterway_and_cleanup_data(self):
         bbox = list(vectors.DEFAULT_BBOX)
@@ -96,7 +124,10 @@ class VectorCleanupTest(unittest.TestCase):
             outline=[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]],
             roads=[dict(id="w1/0", path=[[1, 2], [8, 2]], bridge="yes", layer=1)],
             waterways=[dict(id="w2/0", path=[[3, 1], [3, 8]], kind="stream", width=2)],
-            buildings=[], areas=[], water=[],
+            buildings=[dict(id="w3", source="OpenStreetMap", height=6, heightSource="mapped",
+                            buildingType="school", rings=[[[1, 3], [1, 4], [2, 3], [1, 3]]])],
+            areas=[dict(id="w4", kind="pedestrian", rings=[[[5, 3], [5, 4], [6, 3], [5, 3]]])],
+            water=[],
             meta=dict(crs="EPSG:32635", footprintCleanup=dict(
                 removedBySource={source: dict.fromkeys(vectors.FOOTPRINT_CLEANUP_REASONS, 0)
                                  for source in ("OpenStreetMap", "Overture Maps")},
@@ -115,6 +146,12 @@ class VectorCleanupTest(unittest.TestCase):
                 ("roads", "layer", 2**53),
                 ("roads", "layer", -1.5),
                 ("roads", "tunnel", " "),
+                ("roads", "lanes", 2),
+                ("roads", "crossings", [{"id": "n10", "point": [2, 5]}]),
+                ("roads", "crossings", [{"id": "n10", "point": [2, 2], "crossing": False}]),
+                ("areas", "generalAccess", True),
+                ("buildings", "buildingType", "no"),
+                ("buildings", "source", "Overture Maps"),
                 ("waterways", "kind", "river"),
                 ("waterways", "width", 0),
                 ("waterways", "width", float("nan")),

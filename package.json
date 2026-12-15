@@ -7,6 +7,11 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "check": "npm run check:node && npm run check:data && npm run check:python",
+    "check:node": "node --experimental-strip-types --test scripts/boat-loop-check.mjs scripts/bridge-profile-check.mjs scripts/geography-check.mjs scripts/language-check.mjs scripts/pedestrian-check.mjs scripts/traffic-motion-check.mjs scripts/traffic-width-check.mjs scripts/vegetation-clearance.mjs scripts/weather-check.mjs",
+    "check:geography": "node --test scripts/geography-check.mjs",
+    "check:data": "\"${GEMLIK_PYTHON:-.venv/bin/python}\" -I pipeline/prepare.py --verify-only && \"${GEMLIK_PYTHON:-.venv/bin/python}\" -I scripts/data_manifest.py check",
+    "check:python": "\"${GEMLIK_PYTHON:-.venv/bin/python}\" -I -m unittest discover -s scripts -p 'test_*.py'",
     "check:browser": "node scripts/browser-check.mjs"
   },
   "dependencies": {

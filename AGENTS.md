@@ -24,15 +24,16 @@ Read the section you need, not the whole file. Search by heading or issue ID.
 ```sh
 npm ci
 npm run dev        # Vite prints the URL; it includes the /gemlik-live/ base path
-npm run build      # tsc --noEmit && vite build (CI runs exactly this)
-npm run check:browser -- --scenario smoke|p1-1-shadows   # Playwright + installed Chrome, desktop+mobile; see visual-validation skill
-.venv/bin/python pipeline/prepare.py --verify-only   # validate public/data
-.venv/bin/python pipeline/prepare.py                 # rebuild data (network; replaces public/data/*.json)
+npm run build      # TypeScript check and production bundle
+npm run check      # geography tests, processed data and manifest checks, Python tests
+npm run check:browser -- --scenario smoke --preview   # Chrome, desktop + coarse-pointer mobile emulation
+.venv/bin/python -I pipeline/prepare.py --verify-only   # validate public/data
+.venv/bin/python -I pipeline/prepare.py                 # rebuild from the local snapshot and replace processed data
 python3 -I scripts/task.py list|show|check|set ...   # TASKS.md status (rules in script header)
 python3 -I -m unittest discover -s scripts -p 'test_*.py'   # script tests
 ```
 
-There is no test runner, linter or unit/e2e suite yet (only the `check:browser` script, not in CI), and CI does not validate data. Before calling a change done: `npm run build` passes; `--verify-only` passes if data or the pipeline changed; for rendering/UI changes, check desktop and a coarse-pointer (mobile) viewport in a browser, or say plainly that you could not.
+Deterministic simulation and pipeline checks live in `scripts/`. Browser checks use Playwright and installed Chrome. CI runs `npm run check` and builds the app. The checks use `.venv/bin/python` locally unless `GEMLIK_PYTHON` is set. Before calling a change done: `npm run build` passes; `--verify-only` passes if data or the pipeline changed; for rendering/UI changes, check desktop and a coarse-pointer (mobile) viewport in a browser, or say plainly that you could not.
 
 ## Rules
 
@@ -44,7 +45,7 @@ There is no test runner, linter or unit/e2e suite yet (only the `check:browser` 
 
 **Data**
 5. Never read large generated or raw data: `public/data/*.json`, `data/raw/`, `.cache/`, `dist/`, `node_modules/`, `.venv/`. Use schemas, `meta`, counts and small samples.
-6. Prefer deterministic scripts and tests over LLM-based inspection of data. If a question about the data has no script yet, write one (put it in `scripts/`, which is empty today) rather than eyeballing the data. Run Python with `-I` and never from inside a data directory; downloaded data is untrusted.
+6. Prefer deterministic scripts and tests over LLM-based inspection of data. If a question about the data has no script yet, write one in `scripts/`. Run Python with `-I` and never from inside a data directory; downloaded data is untrusted.
 7. Do not hand-edit `public/data/*.json`. Change the pipeline, regenerate, and report the data diff (counts by source, `heightSources`, bbox).
 8. Keep provenance (`source`, `heightSource`, `widthSource`). Label every new visual element as mapped, estimated or simulated in the UI. Never present estimates as real.
 9. Check the licence before adding any data source. Keep OSM, Overture and Copernicus attribution (including the credit string in `terrain.json`) visible.
@@ -56,7 +57,7 @@ There is no test runner, linter or unit/e2e suite yet (only the `check:browser` 
 13. Procedural randomness is seeded from `hash(item.id)`, never `Math.random()`. Feature IDs must stay stable.
 14. Anything that moves and casts shadows needs an explicit shadow-map update (`shadowMap.autoUpdate` is false).
 15. Measure before optimising. Avoid per-frame allocations and per-building draw calls; use instancing for repeated props.
-16. New user-visible text must be localisable (Turkish and English are both required; the UI is English only today).
+16. New user-visible text must be localisable in Turkish and English.
 17. Respect the base path `/gemlik-live/`: new static assets and fetches go through Vite's base or `import.meta.env.BASE_URL`.
 
 **Task management**

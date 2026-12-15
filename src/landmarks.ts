@@ -3,9 +3,9 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { bounds, hash, random, Triangles, triangulate } from "./geography";
 import type { Area, Building, Height, Point } from "./geography";
 import clockTowerData from "./clock-tower.json";
+import { landmarkOverride } from "./landmark-overrides";
 
-// Landmark detail (stylised realism, docs/PROJECT_DECISIONS.md D2/D8). Only objects that OpenStreetMap confirms inside
-// the study area get detail: the mosque footprints below and the pier. The footprints, their names and the pier outline
+// Landmark detail (stylised realism, docs/PROJECT_DECISIONS.md D2/D8). The footprints, names and pier outline
 // are mapped; domes, minarets, planks, piles and railings are estimated, seeded from hash(id) (rule 13) and never
 // presented as surveyed (rule 8).
 
@@ -16,18 +16,19 @@ import clockTowerData from "./clock-tower.json";
 // The values live in clock-tower.json so scripts/browser-check.mjs and scripts/clock_tower_overlap.py share them.
 export const CLOCK_TOWER: { id: string; name: string; x: number; z: number; height: number } = clockTowerData;
 
-// OSM ways tagged amenity=place_of_worship + religion=muslim (building=mosque, one plain building=yes). vectors.json
-// carries no tags other than `name`, so the ids are listed here instead of changing the data schema.
-const MOSQUES = [
-  "w317347366",
-  "w393247750",
-  "w458084789", // Emetullah Hatun Cami
-  "w749755666", // Asım Kocabıyık Camii
-  "w1378078003",
-  "w1378080523", // Balık Pazarı Yeni Cami
-];
-const BALIK_PAZARI = "w1378080523";
-export const isMosque = (b: Building) => MOSQUES.includes(b.id.split("/")[0]);
+export function isMosque(building: Building) {
+  if (building.source !== "OpenStreetMap") return false;
+  const override = landmarkOverride(building.id);
+  if (override?.kind) return override.kind === "mosque";
+  // Earlier datasets omitted buildingType. Preserve the existing known mosque models in that case.
+  return building.buildingType === "mosque" || (!building.buildingType && !!override?.mosque);
+}
+
+export const isSchool = (building: Building) =>
+  building.source === "OpenStreetMap" && building.buildingType === "school";
+
+export const isHandModelledLandmark = (building: Building) =>
+  building.id === CLOCK_TOWER.id || landmarkOverride(building.id)?.handModelled === true;
 
 // Estimated palettes (appearance only). Dome material, drum/wall tint and minaret cap colour vary per mosque.
 const DOMES = ["#8e9996", "#6f7a80", "#6fa08e"]; // lead grey, dark lead, weathered copper green
@@ -106,25 +107,21 @@ export function mosqueDetails(items: Building[], height: Height) {
       base = height(cx, cz),
       roofY = base + item.height,
       aspect = hu / Math.max(hv, 0.5),
-      idx = MOSQUES.indexOf(item.id.split("/")[0]),
+      override = landmarkOverride(item.id)?.mosque,
       rand = random(hash(item.id + ":" + (item.name ?? "") + ":mosque")),
       pick = <V,>(a: V[]) => a[Math.floor(rand() * a.length) % a.length];
     // Central dome on a short drum, sized from the footprint and kept inside its narrow side (estimated).
-    // idx (position in MOSQUES) picks dome material (idx % 3) and shaft style (idx % 2): six distinct pairs.
     const r = Math.min(6.5, Math.max(2.2, Math.sqrt(area) * (0.17 + rand() * 0.07)), Math.max(2.2, hv * 0.85)),
-      balik = item.id.split("/")[0] === BALIK_PAZARI,
-      // Balık Pazarı Camii (estimated look from owner-supplied reference photographs, appearance only): taller brick-red
-      // octagonal drum under a grey lead dome. The seeded draws still happen so its other values stay as before; the
-      // other five mosques keep their drum / dome looks.
+      brickDrum = override?.brickDrum,
       drum0 = r * (0.3 + rand() * 0.4),
-      domeHex = balik ? "#8d979c" : DOMES[(idx < 0 ? 0 : idx) % 3],
+      domeHex = override?.domeColor ?? DOMES[hash(item.id + ":dome") % DOMES.length],
       wallHex0 = pick(WALLS),
       domeH = r * (0.8 + rand() * 0.25),
       octDrum0 = rand() < 0.4,
-      drum = balik ? Math.max(3.4, r * 0.95) : drum0,
-      wallHex = balik ? "#9c4630" : wallHex0,
-      octDrum = balik || octDrum0,
-      drumR = balik ? r * 1.14 : r * 1.02;
+      drum = brickDrum ? Math.max(brickDrum.minHeight, r * brickDrum.heightScale) : drum0,
+      wallHex = brickDrum?.color ?? wallHex0,
+      octDrum = !!brickDrum || octDrum0,
+      drumR = r * (brickDrum?.radiusScale ?? 1.02);
     put(octDrum ? parts.oct : parts.cyl, cx, roofY - 0.6 + (drum + 0.6) / 2, cz, drumR, drum + 0.6, drumR, wallHex, yaw);
     put(parts.dome, cx, roofY + drum, cz, r, domeH, r, domeHex);
     put(parts.cone, cx, roofY + drum + domeH + 0.6, cz, 0.22, 1.5, 0.22, "#c9a85a");
@@ -170,7 +167,7 @@ export function mosqueDetails(items: Building[], height: Height) {
     else if (layout === 0) picks.push(corner(sa, 0, 0.8), corner(-sa, 0, 0.8));
     else if (layout === 1) picks.push(corner(sa, sb, 0), corner(-sa, -sb, 0));
     else picks.push(corner(sa, -1, 0), corner(sa, 1, 0));
-    const faceted = (idx < 0 ? 0 : idx) % 2 === 1 ? rand() < 0.9 : rand() < 0.1,
+    const faceted = rand() < (override?.facetedShaftChance ?? 0.5),
       shaftList = faceted ? parts.oct : parts.cyl,
       girth = 0.9 + rand() * 0.35,
       balc = 0.62 + rand() * 0.1,

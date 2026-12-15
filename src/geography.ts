@@ -10,18 +10,39 @@ export type Building = {
   source: string;
   name?: string;
   roofShape?: string;
+  buildingType?: string;
+  overtureId?: string;
+  provider?: string;
+  heightProvider?: string;
 };
+type PedestrianAccess = { generalAccess?: string; foot?: string };
+type CrossingTags = { crossing?: string; "crossing:markings"?: string; "crossing:signals"?: string };
 export type Road = {
   id: string;
   path: Point[];
   kind: string;
   width: number;
+  widthSource?: "mapped" | "estimated";
   name?: string;
   oneway?: string | boolean;
+  access?: string;
   bridge?: string;
   layer?: number;
   tunnel?: string;
-};
+  lanes?: string;
+  "lanes:forward"?: string;
+  "lanes:backward"?: string;
+  surface?: string;
+  maxspeed?: string;
+  "maxspeed:forward"?: string;
+  "maxspeed:backward"?: string;
+  sidewalk?: string;
+  "sidewalk:both"?: string;
+  "sidewalk:left"?: string;
+  "sidewalk:right"?: string;
+  footway?: string;
+  crossings?: ({ id: string; point: Point } & CrossingTags)[];
+} & PedestrianAccess & CrossingTags;
 export type Waterway = {
   id: string;
   path: Point[];
@@ -31,11 +52,19 @@ export type Waterway = {
   name?: string;
   width?: number;
 };
-export type Area = { id: string; rings: Rings; kind?: string; name?: string };
+export type Area = { id: string; rings: Rings; kind?: string; name?: string } & PedestrianAccess;
 export type Vectors = {
   meta: {
+    crs: string;
+    retrieved: string;
     areaM2: number;
     seaM2: number;
+    areaKinds: Record<string, number>;
+    footprintSources: Record<string, number>;
+    roads: number;
+    overtureCandidates: number;
+    overtureMatchedOSM: number;
+    overtureOverlapSuppressed: number;
     heightSources: Record<string, number>;
     footprintCleanup: {
       removedBySource: Record<"OpenStreetMap" | "Overture Maps", {
@@ -47,16 +76,25 @@ export type Vectors = {
     };
     attribution: string;
     overtureRelease: string;
+    rawSnapshot?: {
+      retrievedUTC: string | null;
+      sha256: Record<string, string>;
+      osm: {
+        apiVersion: string;
+        inputs: Record<string, { generator: string | null; osmBase: string | null }>;
+      };
+    };
   };
-  bbox: number[];
+  bbox: [number, number, number, number];
   origin: Point;
   bounds: [number, number, number, number];
+  outline?: Point[];
   buildings: Building[];
   roads: Road[];
   waterways: Waterway[];
   areas: Area[];
   water: Area[];
-  trees: { point: Point }[];
+  trees: { id: string; point: Point }[];
 };
 export type Terrain = {
   validSamples: number;

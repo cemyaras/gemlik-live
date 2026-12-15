@@ -2,27 +2,31 @@ import { dataset } from "./dataset";
 import type { Point } from "./geography";
 import "./style.css";
 import { initialLanguage, rememberLanguage } from "./language";
-import { createCity } from "./scene";
+import { createCity, WebGLUnavailable } from "./scene";
+import { element, iconMarkup, translate } from "./ui-dom";
+import { osmObjectUrl } from "./osm-link";
+import type { createDataDialog } from "./data-dialog";
 import type { Inspection } from "./scene";
+import type { WeatherMode } from "./weather";
 import { UI_FORMAT, UI_TEXT } from "./ui-text";
 import type { TextKey } from "./ui-text";
 
-const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
-  document.getElementById(id) as T;
+const byId = (id: string) => element(`#${id}`, HTMLElement);
+const canvas = element("#city", HTMLCanvasElement);
 const iconFiles = import.meta.glob<string>(
-  "/node_modules/lucide-static/icons/{orbit,database,map-pin,sun,layers-3,play,pause,mouse-pointer-2,info,sliders-horizontal,navigation-2,plus,minus,scan,locate-fixed,rotate-3d,x}.svg",
+  "/node_modules/lucide-static/icons/{orbit,sun,layers-3,play,pause,mouse-pointer-2,sliders-horizontal,navigation-2,plus,minus,scan,x,cloud,cloud-rain,snowflake,cloud-fog}.svg",
   { eager: true, query: "?raw", import: "default" },
 );
 function icon(name: string) {
-  const markup =
-    iconFiles["/node_modules/lucide-static/icons/" + name + ".svg"] ?? "";
-  return markup
-    .replace("<svg", '<svg aria-hidden="true"')
-    .replace('class="lucide', 'class="icon lucide');
+  return iconMarkup(iconFiles[`/node_modules/lucide-static/icons/${name}.svg`] ?? "");
 }
-document.querySelectorAll<HTMLElement>("[data-icon]").forEach((el) => {
-  el.outerHTML = icon(el.dataset.icon!);
-});
+for (const placeholder of document.querySelectorAll("[data-icon]")) {
+  const markup = icon(placeholder.getAttribute("data-icon") ?? "");
+  if (markup) placeholder.outerHTML = markup;
+}
+window.addEventListener("load", () => {
+  import("./secondary-icons").then(({ renderSecondaryIcons }) => renderSecondaryIcons()).catch(console.error);
+}, { once: true });
 let language = initialLanguage();
 let status: TextKey = "loading";
 let currentInspection: Inspection | null = null;
@@ -36,13 +40,13 @@ const layerDefs = [
   ["traffic", "#c79260", ["traffic"]],
   ["pedestrians", "#aa6968", ["pedestrians"]],
 ] as const;
-const layerButtons = layerDefs.map(([, color, keys]) => {
+const layerButtons = layerDefs.map(([title, color, keys]) => {
   const button = document.createElement("button");
   button.className = "layer";
   button.setAttribute("role", "switch");
   button.setAttribute("aria-checked", "true");
   button.innerHTML =
-    '<span class="chip"></span><span></span><span class="switch"></span>';
+    `<span class="chip"></span><span data-text="${title}"></span><span class="switch"></span>`;
   button.style.setProperty("--c", color);
   button.onclick = () => {
     const value = button.getAttribute("aria-checked") !== "true";
@@ -52,7 +56,7 @@ const layerButtons = layerDefs.map(([, color, keys]) => {
   byId("layers").append(button);
   return button;
 });
-const hour = byId<HTMLInputElement>("hour");
+const hour = element("#hour", HTMLInputElement);
 let t = 14,
   timer: number | undefined,
   playing = false;
@@ -75,9 +79,13 @@ function syncCycleTimer() {
 }
 document.addEventListener("visibilitychange", syncCycleTimer);
 const cycle = byId("cycle");
+const cycleLabel = element("#cycle span", HTMLElement);
 function renderCycle() {
-  cycle.innerHTML = icon(playing ? "pause" : "play") + "<span></span>";
-  cycle.lastElementChild!.textContent = UI_TEXT[language][playing ? "pauseCycle" : "playCycle"];
+  const graphic = document.createElement("i");
+  graphic.innerHTML = icon(playing ? "pause" : "play");
+  const svg = element("svg", SVGElement, graphic);
+  cycle.replaceChildren(svg, cycleLabel);
+  cycleLabel.textContent = UI_TEXT[language][playing ? "pauseCycle" : "playCycle"];
   cycle.setAttribute("aria-pressed", String(playing));
 }
 function stopCycle() {
@@ -98,29 +106,42 @@ cycle.onclick = () => {
   renderCycle();
   syncCycleTimer();
 };
+let weather: WeatherMode = "clear";
+const weatherModes = ["clear", "rain", "snow", "fog"] as const satisfies readonly WeatherMode[];
+const weatherButtons = weatherModes.map((mode) =>
+  element(`#weather [data-weather="${mode}"]`, HTMLButtonElement),
+);
+weatherButtons.forEach((button, index) => {
+  button.onclick = () => {
+    weather = weatherModes[index];
+    for (const option of weatherButtons) {
+      option.setAttribute("aria-pressed", String(option === button));
+    }
+    city?.setWeather(weather);
+  };
+});
 byId("north").onclick = () => city?.orientNorth();
 byId("plus").onclick = () => city?.zoom(1.25);
 byId("minus").onclick = () => city?.zoom(0.8);
 byId("reset").onclick = () => city?.reset();
-const dialog = byId<HTMLDialogElement>("dataDialog");
-for (const id of ["credits", "sources", "footSources"])
-  byId(id).onclick = () => dialog.showModal();
-dialog.querySelector<HTMLButtonElement>(".close")!.onclick = () =>
-  dialog.close();
-dialog.onclick = (e) => {
-  if (e.target === dialog) {
-    const r = dialog.getBoundingClientRect();
-    if (
-      e.clientX < r.left ||
-      e.clientX > r.right ||
-      e.clientY < r.top ||
-      e.clientY > r.bottom
-    )
-      dialog.close();
-  }
-};
+let dialog: ReturnType<typeof createDataDialog> | undefined;
+let loadingDialog: Promise<ReturnType<typeof createDataDialog>> | undefined;
+for (const id of ["credits", "sources", "footSources"]) {
+  const trigger = byId(id);
+  trigger.onclick = async () => {
+    try {
+      loadingDialog ??= import("./data-dialog").then(({ createDataDialog }) => createDataDialog(language));
+      dialog = await loadingDialog;
+      dialog.open(trigger);
+    } catch (error) {
+      loadingDialog = undefined;
+      byId("inspectionAnnouncement").textContent = UI_TEXT[language].sourcesError;
+      console.error(error);
+    }
+  };
+}
 byId("explore").onclick = () => {
-  if (dialog.open) dialog.close();
+  dialog?.close();
   city?.reset();
 };
 byId("mobileControls").onclick = () => {
@@ -131,67 +152,79 @@ byId("city").addEventListener("pointerdown", () => {
   byId("sidebar").classList.remove("open");
   byId("mobileControls").setAttribute("aria-expanded", "false");
 });
-function inspect(item: Inspection | null) {
+function inspect(item: Inspection | null, announce = true) {
   currentInspection = item;
   const text = UI_TEXT[language];
   const card = byId("inspection");
+  const returnFocus = card.contains(document.activeElement);
   card.replaceChildren();
   card.hidden = !item;
-  if (!item) return;
+  const announcement = byId("inspectionAnnouncement");
+  if (!item) {
+    if (returnFocus) canvas.focus({ preventScroll: true });
+    if (announce) announcement.textContent = text.inspectionClosed;
+    return;
+  }
   const close = document.createElement("button");
   close.setAttribute("aria-label", text.closeFeature);
   close.innerHTML = icon("x");
-  close.onclick = () => inspect(null);
+  close.onclick = () => {
+    city?.clearInspection();
+    canvas.focus({ preventScroll: true });
+  };
   const name = document.createElement("h3");
   name.textContent = item.name || text[item.title];
   card.append(close, name);
   const details = item.details.map((key) => text[key]);
+  let osmUrl: string | undefined;
   if (item.building) {
-    const { source, id, height, heightSource } = item.building;
-    const provenance = heightSource === "mapped" ? text.mappedHeight
-      : heightSource === "estimated from mapped floors" ? text.floorsHeight
-      : heightSource === "estimated" ? text.estimatedHeight
-      : text.unknownHeight;
-    const metres = height.toLocaleString(language, {
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-      useGrouping: false,
-    });
-    details.unshift(`${source} · ${id}`, `${metres} m · ${provenance}`);
+    const { source, id, height, heightSource, buildingType } = item.building;
+    osmUrl = osmObjectUrl(source, id);
+    if (item.title !== "clockTower") {
+      const provenance = heightSource === "mapped" ? text.mappedHeight
+        : heightSource === "estimated from mapped floors" ? text.floorsHeight
+        : heightSource === "estimated" ? text.estimatedHeight
+        : text.unknownHeight;
+      const metres = height.toLocaleString(language, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+        useGrouping: false,
+      });
+      details.unshift(`${text.mappedFootprint} · ${source} · ${id}`, `${metres} m · ${provenance}`);
+      if (buildingType && buildingType !== "yes") details.splice(1, 0, `${text.mappedBuildingType} · ${buildingType}`);
+    }
   }
   for (const line of details) {
     const p = document.createElement("p");
     p.textContent = line;
     card.append(p);
   }
+  if (osmUrl) {
+    const link = document.createElement("a");
+    link.href = osmUrl;
+    link.textContent = text.viewOnOsm;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    card.append(link);
+  }
+  if (returnFocus) close.focus({ preventScroll: true });
+  if (announce) announcement.textContent = [name.textContent, ...details].join(". ");
 }
 const languageButtons = { tr: byId("languageTr"), en: byId("languageEn") };
 function renderLanguage() {
   const text = UI_TEXT[language];
   document.documentElement.lang = language;
-  document.querySelectorAll<HTMLElement>("[data-text]").forEach((el) => {
-    el.textContent = text[el.dataset.text as TextKey];
-  });
-  for (const [key, attribute] of [
-    ["label", "aria-label"],
-    ["title", "title"],
-    ["description", "content"],
-  ]) {
-    document.querySelectorAll<HTMLElement>(`[data-${key}]`).forEach((el) => {
-      el.setAttribute(attribute, text[el.dataset[key] as TextKey]);
-    });
-  }
+  translate(document.head, text);
+  for (const root of document.querySelectorAll("body > header, body > main, body > footer")) translate(root, text);
+  dialog?.setLanguage(language);
   for (const [key, button] of Object.entries(languageButtons)) {
     button.setAttribute("aria-pressed", String(key === language));
   }
-  layerDefs.forEach(([title], i) => {
-    layerButtons[i].children[1].textContent = text[title];
-  });
   byId("buildStamp").textContent = `${text.build} ${__BUILD_TIME__}`;
   byId("status").textContent = text[status];
   renderCycle();
   renderCoverage?.();
-  if (currentInspection) inspect(currentInspection);
+  if (currentInspection) inspect(currentInspection, false);
 }
 for (const key of ["tr", "en"] as const) {
   languageButtons[key].onclick = () => {
@@ -204,9 +237,11 @@ for (const key of ["tr", "en"] as const) {
 renderLanguage();
 
 async function overview() {
-  const [v, dem] = await dataset;
-  const canvas = byId<HTMLCanvasElement>("locator");
-  const ctx = canvas.getContext("2d")!;
+  const [v] = await dataset;
+  const canvas = element("#locator", HTMLCanvasElement);
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  const ctx = context;
   const [x, z, X, Z] = v.bounds;
   const k = Math.min(canvas.width / (X - x), canvas.height / (Z - z));
   ctx.fillStyle = "#f0f0e6";
@@ -241,54 +276,50 @@ async function overview() {
   const [w, s, e, n] = v.bbox,
     midLat = (s + n) / 2,
     area = v.meta.areaM2 / 1e6;
-  const provenance = document.createElement("p");
-  dialog.querySelector("article")!.append(provenance);
-  const estimate = document.createElement("p");
-  const heightSources = v.meta.heightSources;
-  const estimatedHeights = (heightSources.estimated ?? 0) +
-    (heightSources["estimated from mapped floors"] ?? 0);
-  dialog.querySelectorAll("article")[2].append(estimate);
-  const credit = document.createElement("p");
-  credit.textContent = dem.credit;
-  dialog.querySelectorAll("article")[1].append(credit);
   renderCoverage = () => {
-    const format = UI_FORMAT[language];
     const text = UI_TEXT[language];
-    const integer = new Intl.NumberFormat(language);
     const decimal = (digits: number) => new Intl.NumberFormat(language, {
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     });
     const coordinates = decimal(4);
-    byId("coverage").textContent = format.coverage(decimal(2).format(area));
-    byId("summary").textContent = format.summary(
-      integer.format(v.buildings.length), integer.format(v.roads.length),
-      integer.format(dem.validSamples),
-    );
-    provenance.textContent = `${v.meta.attribution} ${format.overtureRelease(v.meta.overtureRelease)}`;
-    estimate.textContent = format.estimatedCount(integer.format(estimatedHeights));
-    document.querySelector<HTMLElement>(".coords")!.textContent =
+    byId("coverage").textContent = UI_FORMAT[language].coverage(decimal(2).format(area));
+    element(".coords", HTMLElement).textContent =
       `${coordinates.format(midLat)}° ${text.northCoordinate}  /  ${coordinates.format((w + e) / 2)}° ${text.eastCoordinate}`;
   };
   renderCoverage();
 }
 overview().catch((e) => console.error("Coverage summary unavailable", e));
-createCity(byId<HTMLCanvasElement>("city"), inspect)
+function showStatus(message: TextKey | undefined) {
+  const panel = byId("status");
+  panel.hidden = !message;
+  if (message) {
+    status = message;
+    panel.textContent = UI_TEXT[language][status];
+  }
+}
+
+createCity(canvas, inspect, (lost) => {
+  if (lost) stopCycle();
+  showStatus(lost ? "contextLost" : undefined);
+})
   .then((result) => {
     city = result;
+    window.addEventListener("pagehide", (event) => {
+      if (!event.persisted) result.dispose();
+    });
     updateHour(t);
+    result.setWeather(weather);
     layerDefs.forEach(([, , keys], i) =>
       keys.forEach((key) =>
-        city!.setLayer(
+        result.setLayer(
           key,
           layerButtons[i].getAttribute("aria-checked") === "true",
         ),
       ),
     );
-    byId("status").hidden = true;
   })
   .catch((error) => {
-    status = "loadError";
-    byId("status").textContent = UI_TEXT[language][status];
+    showStatus(error instanceof WebGLUnavailable ? "webglUnavailable" : "loadError");
     console.error(error);
   });

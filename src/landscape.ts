@@ -74,7 +74,7 @@ export function landscape(v: Vectors, t: Terrain) {
     water = new T.Group();
   const height = getHeight(t),
     [x0, z0, x1, z1] = v.bounds;
-  const outline: Point[] = (v as Vectors & { outline?: Point[] }).outline ?? [
+  const outline: Point[] = v.outline ?? [
     [x0, z0],
     [x1, z0],
     [x1, z1],
@@ -140,7 +140,9 @@ export function landscape(v: Vectors, t: Terrain) {
   // The same coastline mask cuts the measured surface and drives nearshore water colour.
   const mask = document.createElement("canvas");
   mask.width = mask.height = 1024;
-  const ctx = mask.getContext("2d")!;
+  const context = mask.getContext("2d");
+  if (!context) throw new Error("Coastline canvas unavailable");
+  const ctx = context;
   ctx.fillStyle = "black";
   ctx.fillRect(0, 0, 1024, 1024);
   ctx.fillStyle = "white";
@@ -240,8 +242,9 @@ export function landscape(v: Vectors, t: Terrain) {
   const blurred = (px: number) => {
     const c = document.createElement("canvas");
     c.width = c.height = 512;
-    const g = c.getContext("2d")!;
-    const hasFilter = typeof (g as { filter?: string }).filter === "string"; // absent on Safari
+    const g = c.getContext("2d");
+    if (!g) throw new Error("Coastline blur canvas unavailable");
+    const hasFilter = typeof g.filter === "string"; // absent on Safari
     if (hasFilter) {
       g.filter = `blur(${px}px)`;
       g.drawImage(mask, 0, 0, 512, 512);
@@ -250,7 +253,9 @@ export function landscape(v: Vectors, t: Terrain) {
       const n = Math.max(8, Math.round(512 / (px * 0.7))),
         s = document.createElement("canvas");
       s.width = s.height = n;
-      s.getContext("2d")!.drawImage(mask, 0, 0, n, n);
+      const preview = s.getContext("2d");
+      if (!preview) throw new Error("Coastline blur preview unavailable");
+      preview.drawImage(mask, 0, 0, n, n);
       g.imageSmoothingQuality = "high";
       g.drawImage(s, 0, 0, 512, 512);
     }
@@ -278,18 +283,23 @@ export function landscape(v: Vectors, t: Terrain) {
   };
   const waterMat = new T.ShaderMaterial({
     side: T.DoubleSide,
-    uniforms,
+    fog: true,
+    uniforms: { ...T.UniformsUtils.clone(T.UniformsLib.fog), ...uniforms },
     vertexShader: `
     varying vec2 p; varying vec2 st; varying vec3 vView;
+    #include <fog_pars_vertex>
     void main(){
       p=position.xz;st=uv;
       // Orthographic camera: constant view direction; perspective: towards the eye.
       vView=projectionMatrix[3][3]>.5?normalize(vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2])):normalize(cameraPosition-position);
-      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+      gl_Position=projectionMatrix*mvPosition;
+      #include <fog_vertex>
     }
   `,
     fragmentShader: `
     varying vec2 p; varying vec2 st; varying vec3 vView; uniform float uTime; uniform float daylight; uniform float uSkyMix; uniform vec3 uSky; uniform vec3 uGlint; uniform sampler2D shore;
+    #include <fog_pars_fragment>
     float hash21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
     float noise(vec2 p){
       vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -326,6 +336,7 @@ export function landscape(v: Vectors, t: Terrain) {
       gl_FragColor=vec4(c,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
+      #include <fog_fragment>
     }`,
   });
   if (sea.positions.length) water.add(sea.mesh(waterMat));
@@ -390,7 +401,7 @@ export function vegetation(v: Vectors, height: Height, roadSurface?: T.BufferGeo
       put(
         rGrid,
         [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])],
-        [a, b, r.width / 2] as [Point, Point, number],
+        [a, b, r.width / 2],
       );
     }
   const near = <S>(g: Map<number, S[]>, [x, z]: Point) => {
@@ -502,8 +513,8 @@ export function vegetation(v: Vectors, height: Height, roadSurface?: T.BufferGeo
       kept++;
     };
     if (key2 === "broad") {
-      const crowns = [0, 1].map((j) => ({
-        point: [x + (j - 0.5) * r * 0.59, z + (j - 0.5) * r * 0.31] as Point,
+      const crowns = [0, 1].map((j): { point: Point; sx: number; sz: number } => ({
+        point: [x + (j - 0.5) * r * 0.59, z + (j - 0.5) * r * 0.31],
         sx: r * (1 - 0.2 * j),
         sz: r * (0.82 + 0.1 * j),
       }));
@@ -539,8 +550,10 @@ export function vegetation(v: Vectors, height: Height, roadSurface?: T.BufferGeo
     }
   });
   trunk.count = kept;
-  for (const [name, m] of Object.entries(meshes)) {
-    m.count = used[name as Species];
+  const species: Species[] = ["broad", "spire", "pine", "olive"];
+  for (const name of species) {
+    const m = meshes[name];
+    m.count = used[name];
     m.castShadow = true;
     m.receiveShadow = true;
     m.instanceMatrix.needsUpdate = true;

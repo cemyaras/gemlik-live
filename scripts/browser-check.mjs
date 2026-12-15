@@ -251,7 +251,7 @@ const b64 = (buf) => buf.toString("base64");
 
 async function waitReady(page) {
   await page.waitForFunction(() => document.getElementById("status")?.hidden === true, null, { timeout: cap(90000) });
-  await page.waitForFunction(() => (document.getElementById("summary")?.textContent ?? "").trim().length > 0, null, { timeout: cap(30000) });
+  await page.waitForFunction(() => (document.getElementById("coverage")?.textContent ?? "").trim().length > 0, null, { timeout: cap(30000) });
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
@@ -300,6 +300,20 @@ async function runSmoke(page, ctx) {
 async function runInteractiveSmoke(page, ctx) {
   const initialLanguage = await page.locator("html").getAttribute("lang");
   const languageButtons = { tr: page.locator("#languageTr"), en: page.locator("#languageEn") };
+  const weather = page.locator("#weather");
+  const weatherHeading = { tr: "Hava simülasyonu", en: "Simulated weather" };
+  const weatherLabels = {
+    tr: { clear: "Açık", rain: "Yağmur", snow: "Kar", fog: "Sis" },
+    en: { clear: "Clear", rain: "Rain", snow: "Snow", fog: "Fog" },
+  };
+  const weatherState = () => weather.locator("[data-weather]").evaluateAll((buttons) => buttons.map((button) => ({
+    mode: button.dataset.weather,
+    label: button.textContent.trim(),
+    pressed: button.getAttribute("aria-pressed"),
+  })));
+  const hasWeatherSelection = (buttons, selected) =>
+    buttons.length === 4 && buttons.every(({ mode, pressed }) => pressed === String(mode === selected)) &&
+    buttons.some(({ mode }) => mode === selected);
   try {
     for (const [language, button] of Object.entries(languageButtons)) {
       await button.click();
@@ -309,11 +323,96 @@ async function runInteractiveSmoke(page, ctx) {
       ctx.check(`language switch selects ${language}`,
         activeLanguage === language && pressed === "true" && otherPressed === "false",
         `lang=${activeLanguage}, selected=${pressed}, other=${otherPressed}`);
+      const state = await weatherState();
+      ctx.check(`weather defaults to clear in ${language}`, hasWeatherSelection(state, "clear"));
+      ctx.check(`simulated weather controls are localized in ${language}`,
+        (await page.locator("#weatherHeading").textContent())?.trim() === weatherHeading[language] &&
+        state.length === 4 && state.every(({ mode, label }) => weatherLabels[language][mode] === label));
     }
+    await withControls(page, async () => {
+      for (const mode of ["rain", "snow", "fog", "clear"]) {
+        const button = weather.locator(`[data-weather="${mode}"]`);
+        const visible = await button.count() === 1 && await button.isVisible();
+        ctx.check(`weather control is visible for ${mode}`, visible);
+        if (!visible) continue;
+        await button.click();
+        ctx.check(`weather selects only ${mode}`, hasWeatherSelection(await weatherState(), mode));
+      }
+    });
+
+    const canvas = page.locator("#city");
+    await canvas.focus();
+    await canvas.press("Enter");
+    const card = page.locator("#inspection");
+    const first = await card.innerText();
+    await canvas.press("ArrowRight");
+    const next = await card.innerText();
+    await canvas.press("ArrowLeft");
+    ctx.check("keyboard inspection is reversible",
+      Boolean(first.trim()) && first !== next && await card.innerText() === first);
+    await canvas.press("Escape");
+    ctx.check("Escape closes inspection and keeps canvas focused",
+      !(await card.isVisible()) && await canvas.evaluate((node) => node === document.activeElement));
+    await page.locator("#reset").click();
+
+    const sources = page.locator("#sources");
+    const dialog = page.locator("#dataDialog");
+    ctx.check("data dialog loads on demand", await dialog.count() === 0);
+    const fallback = await isMobile(page);
+    if (fallback) {
+      await page.evaluate(() => {
+        Object.defineProperty(HTMLDialogElement.prototype, "showModal", { value: undefined, configurable: true });
+      });
+    }
+    await sources.click();
+    await dialog.waitFor({ state: "visible" });
+    ctx.check("data dialog opens with source metadata",
+      (await dialog.locator("#summary").innerText()).includes("building footprints"));
+    if (fallback) {
+      const wraps = await dialog.evaluate((node) => {
+        const first = node.querySelector("button");
+        const links = node.querySelectorAll("a[href]");
+        const last = links[links.length - 1];
+        const originalAt = Object.getOwnPropertyDescriptor(Array.prototype, "at");
+        const tab = (from, to, shiftKey) => {
+          from.focus();
+          const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+          from.dispatchEvent(event);
+          return event.defaultPrevented && document.activeElement === to;
+        };
+        try {
+          // Simulate the missing method only while invoking the two fallback key handlers.
+          Object.defineProperty(Array.prototype, "at", { value: undefined, configurable: true });
+          return node.parentElement.classList.contains("dialog-fallback") &&
+            tab(first, last, true) && tab(last, first, false);
+        } finally {
+          if (originalAt) Object.defineProperty(Array.prototype, "at", originalAt);
+          else delete Array.prototype.at;
+        }
+      });
+      ctx.check("fallback dialog wraps focus in both directions without Array.at", wraps);
+    } else {
+      ctx.check("desktop opens the native modal", await dialog.evaluate((node) => node.matches(":modal")));
+    }
+    await dialog.getByRole("button", { name: "Close data sources" }).click();
+    ctx.check("dialog close restores focus", !(await dialog.isVisible()) &&
+      await sources.evaluate((node) => node === document.activeElement));
 
     // The page is in English here, so the existing layer locators match.
     const layerStates = [];
     const frame = () => page.evaluate(() => window.__gemlikRenderInfo().render.frame);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    try {
+      await page.waitForFunction(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+      await settle(page, 50);
+      const reduceStart = await frame();
+      await settle(page, 250);
+      const reduceEnd = await frame();
+      ctx.check("reduced motion rests with animated layers visible", reduceEnd === reduceStart,
+        `renderer frame ${reduceStart} → ${reduceEnd}`);
+    } finally {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+    }
     try {
       await withControls(page, async () => {
         for (const name of ["Sea & boats", "Road traffic", "Pedestrians"]) {
@@ -403,7 +502,7 @@ async function runShadows(page, ctx) {
 // P0.3 baseline: raw numbers + canonical screenshots; light enough for SwiftShader; no thresholds, no pass/fail on numbers.
 async function runBaseline(page, ctx) {
   const i = ctx.info;
-  i.startupMs = ctx.readyMs; // wall clock: goto start -> #status hidden + #summary filled (includes polling granularity)
+  i.startupMs = ctx.readyMs; // wall clock: goto start -> #status hidden + #coverage filled (includes polling granularity)
   i.glRenderer = await page.evaluate(() => {
     const gl = document.createElement("canvas").getContext("webgl2") ?? document.createElement("canvas").getContext("webgl");
     const x = gl?.getExtension("WEBGL_debug_renderer_info");

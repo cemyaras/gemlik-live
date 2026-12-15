@@ -58,10 +58,40 @@ FOOTPRINT_INSET = 0.5
 FOOTPRINT_BOUNDARY_TOLERANCE = 0.02
 FOOTPRINT_CLEANUP_REASONS = ("degenerate", "boundarySliver", "tinyThin")
 MAX_SAFE_LAYER = 2**53 - 1
+ROAD_TAGS = (
+    "lanes", "lanes:forward", "lanes:backward",
+    "surface", "maxspeed", "maxspeed:forward", "maxspeed:backward",
+    "sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right",
+    "footway", "crossing", "crossing:markings", "crossing:signals",
+)
+CROSSING_TAGS = ("crossing", "crossing:markings", "crossing:signals")
 
 
-def fetch_xml(url, path):
+def mapped_tags(t, keys):
+    return {key: t[key].strip() for key in keys if t.get(key, "").strip()}
+
+
+def pedestrian_access_tags(t):
+    result = mapped_tags(t, ("foot",))
+    if t.get("access", "").strip():
+        result["generalAccess"] = t["access"].strip()
+    return result
+
+
+def traffic_tags(t):
+    implicit_oneway = t.get("junction") == "roundabout" or t["highway"] == "motorway"
+    return dict(
+        oneway=t.get("oneway", "").strip() or ("yes" if implicit_oneway else "no"),
+        access=next((t[key].strip() for key in ("motor_vehicle", "vehicle", "access")
+                     if t.get(key, "").strip()), "yes"),
+        **pedestrian_access_tags(t),
+    )
+
+
+def fetch_xml(url, path, *, allow_download=True):
     if not path.exists():
+        if not allow_download:
+            raise FileNotFoundError(f"Missing cached OSM input: {path}")
         tmp = path.with_suffix(".part")
         download = subprocess.run(
             [
@@ -90,28 +120,44 @@ def fetch_xml(url, path):
     return ET.parse(path).getroot()
 
 
-def read_map(bounds, cache, depth=0):
+def read_map(bounds, cache, depth=0, *, allow_download=True, record=None):
     key = ",".join(map(str, bounds))
+    path = cache / f"{key}.osm"
     try:
-        return [fetch_xml(f"{OSM}/map?bbox={key}", cache / f"{key}.osm")]
-    except OverflowError:
-        if depth >= 8:
+        document = fetch_xml(f"{OSM}/map?bbox={key}", path, allow_download=allow_download)
+    except (OverflowError, FileNotFoundError) as error:
+        if depth >= 8 or (allow_download and isinstance(error, FileNotFoundError)):
             raise
-        # The OSM map service limits request area and node count; subdivide oversized extracts.
-        w, s, e, n = bounds
-        if e - w > n - s:
-            mid = (w + e) / 2
-            halves = [(w, s, mid, n), (mid, s, e, n)]
-        else:
-            mid = (s + n) / 2
-            halves = [(w, s, e, mid), (w, mid, e, n)]
-        return [doc for half in halves for doc in read_map(half, cache, depth + 1)]
+    else:
+        if record is not None:
+            record(path, document)
+        return [document]
+
+    # Match the subdivision used for OSM API size limits when reading cached parts.
+    w, s, e, n = bounds
+    if e - w > n - s:
+        mid = (w + e) / 2
+        halves = [(w, s, mid, n), (mid, s, e, n)]
+    else:
+        mid = (s + n) / 2
+        halves = [(w, s, e, mid), (w, mid, e, n)]
+    return [
+        doc for half in halves
+        for doc in read_map(half, cache, depth + 1, allow_download=allow_download, record=record)
+    ]
 
 
-def overture(bounds, cache, release):
+def overture_path(bounds, cache, release):
     key = ",".join(map(str, bounds))
-    path = cache / f"buildings-{release}-{key}.geojson"
+    return cache / f"buildings-{release}-{key}.geojson"
+
+
+def overture(bounds, cache, release, *, allow_download=True):
+    key = ",".join(map(str, bounds))
+    path = overture_path(bounds, cache, release)
     if not path.exists():
+        if not allow_download:
+            raise FileNotFoundError(f"Missing cached Overture input: {path}")
         tmp = path.with_suffix(".part")
         env = os.environ.copy()
         if Path("/etc/ssl/cert.pem").exists():
@@ -273,7 +319,7 @@ def elevation(t, ref):
     return 3.1 * (2 + seed % 4), "estimated"
 
 
-def prepare(bounds, cache, release):
+def prepare(bounds, cache, release, *, allow_download=True, record=None):
     w, s, e, n = bounds
     if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
         raise ValueError("Expected west,south,east,north")
@@ -316,9 +362,11 @@ def prepare(bounds, cache, release):
         for relation in doc.findall("relation"):
             relations[relation.get("id")] = relation
 
-    for doc in read_map(bounds, cache):
+    for doc in read_map(bounds, cache, allow_download=allow_download, record=record):
         ingest(doc)
-    over = overture(bounds, cache, release)
+    over = overture(bounds, cache, release, allow_download=allow_download)
+    if record is not None:
+        record(overture_path(bounds, cache, release))
     relevant = [
         r
         for r in relations.values()
@@ -331,9 +379,11 @@ def prepare(bounds, cache, release):
             for m in rel.findall("member")
         ):
             rid = rel.get("id")
-            ingest(
-                fetch_xml(f"{OSM}/relation/{rid}/full", cache / f"relation-{rid}.osm")
-            )
+            relation_path = cache / f"relation-{rid}.osm"
+            document = fetch_xml(f"{OSM}/relation/{rid}/full", relation_path, allow_download=allow_download)
+            if record is not None:
+                record(relation_path, document)
+            ingest(document)
 
     def wayline(way):
         return LineString([nodes[nd.get("ref")][:2] for nd in way.findall("nd")])
@@ -377,11 +427,14 @@ def prepare(bounds, cache, release):
                     rec["provider"] = provider
                 if t.get("roof:shape"):
                     rec["roofShape"] = t["roof:shape"]
+                if source == "OpenStreetMap":
+                    rec.update(buildingType=t["building"])
                 osm_refs.setdefault(ref, []).append(len(buildings))
                 buildings.append(rec)
                 building_geoms.append(g)
             elif kind:
-                areas.append(dict(rec, kind=kind))
+                areas.append(dict(rec, kind=kind, **pedestrian_access_tags(t)) if kind == "pedestrian"
+                             else dict(rec, kind=kind))
 
     owned = set()
     for rel in relevant:
@@ -414,6 +467,15 @@ def prepare(bounds, cache, release):
         ):
             width = metres(t.get("width"))
             clipped = within_outline(line.intersection(aoi))
+            crossing_nodes = []
+            for node_ref in dict.fromkeys(nd.get("ref") for nd in way.findall("nd")):
+                lon, lat, node_tags = nodes[node_ref]
+                if node_tags.get("highway") == "crossing":
+                    point = local(lon, lat)
+                    crossing_nodes.append((Point(point), dict(
+                        id="n" + node_ref, point=[round(v, 2) for v in point],
+                        **mapped_tags(node_tags, CROSSING_TAGS),
+                    )))
             for i, g in enumerate(parts(clipped, "LineString")):
                 rec = dict(
                     id=f"{ref}/{i}",
@@ -421,10 +483,13 @@ def prepare(bounds, cache, release):
                     kind=t["highway"],
                     width=width or default_width(t["highway"]),
                     widthSource="mapped" if width else "estimated",
-                    oneway=t.get("oneway", "no"),
-                    access=t.get("motor_vehicle", t.get("access", "yes")),
+                    **traffic_tags(t),
+                    **mapped_tags(t, ROAD_TAGS),
                     **grade_tags(t, road=True),
                 )
+                crossings = [crossing for point, crossing in crossing_nodes if g.distance(point) < 1e-6]
+                if crossings:
+                    rec["crossings"] = crossings
                 if t.get("name"):
                     rec["name"] = t["name"]
                 roads.append(rec)
@@ -589,7 +654,10 @@ def validate(data):
                 ):
                     raise ValueError(f"Invalid {layer} path {key}")
                 geometry = LineString(points)
-                string_tags = ("bridge", "tunnel") if layer == "roads" else ("tunnel", "name")
+                string_tags = (
+                    ("bridge", "tunnel", "access", "oneway", "generalAccess", "foot", *ROAD_TAGS)
+                    if layer == "roads" else ("tunnel", "name")
+                )
                 for tag in string_tags:
                     if tag in feature and (not isinstance(feature[tag], str) or not feature[tag].strip()):
                         raise ValueError(f"Invalid {layer} {tag} {key}")
@@ -605,12 +673,38 @@ def validate(data):
                         or not math.isfinite(feature["width"]) or feature["width"] <= 0
                     ):
                         raise ValueError(f"Invalid waterway width {key}")
+                if layer == "roads" and "crossings" in feature:
+                    crossings = feature["crossings"]
+                    if not isinstance(crossings, list) or not crossings:
+                        raise ValueError(f"Invalid road crossings {key}")
+                    crossing_ids = set()
+                    for crossing in crossings:
+                        cid = crossing.get("id") if isinstance(crossing, dict) else None
+                        if not isinstance(cid, str) or not re.fullmatch(r"n[0-9]+", cid) or cid in crossing_ids:
+                            raise ValueError(f"Invalid road crossing ID {key}")
+                        crossing_ids.add(cid)
+                        point = crossing.get("point")
+                        if not isinstance(point, list) or len(point) != 2 or not all(
+                            type(v) in (int, float) and math.isfinite(v) for v in point
+                        ) or geometry.distance(Point(point)) > 0.05:
+                            raise ValueError(f"Invalid road crossing point {key}")
+                        for tag in CROSSING_TAGS:
+                            if tag in crossing and (not isinstance(crossing[tag], str) or not crossing[tag].strip()):
+                                raise ValueError(f"Invalid road crossing {tag} {key}")
             else:
                 rings = feature.get("rings", [])
                 if not rings or any(len(ring) < 3 for ring in rings):
                     raise ValueError(f"Empty or degenerate {layer} geometry {key}")
                 exterior, *holes = rings
                 geometry = Polygon(exterior, holes)
+                if layer == "buildings" and "buildingType" in feature:
+                    value = feature["buildingType"]
+                    if feature.get("source") != "OpenStreetMap" or not isinstance(value, str) or not value.strip() or value == "no":
+                        raise ValueError(f"Invalid mapped building type {key}")
+                if layer == "areas":
+                    for tag in ("generalAccess", "foot"):
+                        if tag in feature and (not isinstance(feature[tag], str) or not feature[tag].strip()):
+                            raise ValueError(f"Invalid area {tag} {key}")
             if (
                 geometry.is_empty
                 or not geometry.is_valid

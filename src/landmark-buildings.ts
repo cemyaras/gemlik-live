@@ -1,5 +1,6 @@
 import { hash, random } from "./geography";
 import type { Building } from "./geography";
+import { isSchool } from "./landmarks";
 
 // Hand art direction for the Saat Kulesi / İskele square buildings (docs/PROJECT_DECISIONS.md D2/D8). Footprints and
 // data heights stay as mapped; only the wall colour, roof form/colour, ground-floor style and a few facade accents
@@ -155,5 +156,8 @@ export const LANDMARK_BUILDINGS: Record<string, LandmarkBuilding> = {
   w1378078481: { ...strip, wall: cream },
 };
 
+// Mapped schools share an estimated campus palette and bands of classroom windows.
+const SCHOOL: LandmarkBuilding = { wall: "#d9c5a4", roof: "hip", roofColor: "#a47765", style: 7 };
+
 export const landmarkBuilding = (item: Building): LandmarkBuilding | undefined =>
-  LANDMARK_BUILDINGS[item.id.split("/")[0]];
+  LANDMARK_BUILDINGS[item.id.split("/")[0]] ?? (isSchool(item) ? SCHOOL : undefined);

@@ -4,12 +4,13 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { Matrix4 } from "three";
+import { Matrix4, Raycaster, Vector3 } from "three";
 
 const { outputFiles } = await build({
   stdin: {
     contents: `export { buildTrafficGraph, traffic } from "./src/traffic";
       export { buildRoadProfiles } from "./src/bridges";
+      export { streets } from "./src/mobility";
       export { getHeight } from "./src/geography";`,
     resolveDir: fileURLToPath(new URL("..", import.meta.url)),
   },
@@ -19,22 +20,22 @@ const { outputFiles } = await build({
   write: false,
 });
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`;
-const { buildRoadProfiles, buildTrafficGraph, getHeight, traffic } = await import(moduleUrl);
+const { buildRoadProfiles, buildTrafficGraph, getHeight, streets, traffic } = await import(moduleUrl);
 
 const road = (id, path, oneway = "yes", width = 5) => ({ id, kind: "residential", path, oneway, width });
 const main = road("main", [[0, 0], [115, 0]]);
 
 function simulate(roads) {
   const model = traffic(roads, () => 0);
-  const [body, glass] = model.group.children;
+  const [body, trim] = model.group.children;
   const matrix = new Matrix4();
   assert.equal(body.count, 1);
   function car() {
     body.getMatrixAt(0, matrix);
     const m = matrix.elements;
     const visibility = body.geometry.getAttribute("carVisibility");
-    assert.equal(glass.geometry.getAttribute("carVisibility").getX(0), visibility.getX(0));
-    return { x: m[12], z: m[14], dx: m[8], dz: m[10], visibility: visibility.getX(0) };
+    assert.equal(trim.geometry.getAttribute("carVisibility").getX(0), visibility.getX(0));
+    return { x: m[12], y: m[13], z: m[14], dx: m[8], dz: m[10], visibility: visibility.getX(0) };
   }
   function trace(predicate) {
     const samples = [car()];
@@ -90,22 +91,99 @@ for (const [label, roads] of [
   });
 }
 
-test("headlights follow daylight on the body material without extra draw calls", () => {
+test("front and rear lamps follow daylight within the two instanced draws", () => {
   const { model, body } = simulate([main]);
+  const [, trim] = model.group.children;
   const shader = {
     vertexShader: "void main() {}",
     fragmentShader: "void main() {\n#include <emissivemap_fragment>\n}",
     uniforms: {},
   };
-  body.material.onBeforeCompile(shader);
-  assert.match(shader.fragmentShader, /totalEmissiveRadiance \+= .*lamps \* uNight/);
+  trim.material.onBeforeCompile(shader);
+  assert.match(shader.vertexShader, /vCarLamp = carLamp/);
+  assert.match(shader.fragmentShader, /totalEmissiveRadiance \+= uNight \*.*headlights\s*\+.*taillights/);
+  const { position, carLamp } = trim.geometry.attributes;
+  const sides = new Set();
+  for (let i = 0; i < carLamp.count; i++) {
+    const lamp = carLamp.getX(i);
+    if (lamp === 0) continue;
+    const z = position.getZ(i);
+    assert.ok(z * lamp > 1.65, "Front lenses face forward and rear lenses face backward");
+    sides.add(`${lamp}:${Math.sign(position.getX(i))}`);
+  }
+  assert.equal(sides.size, 4);
   assert.equal(model.group.children.length, 2);
+  assert.equal(trim.geometry.attributes.carVisibility, body.geometry.attributes.carVisibility);
   model.setDaylight(0);
   assert.equal(shader.uniforms.uNight.value, 1);
   model.setDaylight(0.6);
   assert.equal(shader.uniforms.uNight.value, 0.4);
   model.setDaylight(1);
   assert.equal(shader.uniforms.uNight.value, 0);
+});
+
+test("wheels and trim share the car transform and stay within narrow roads", () => {
+  const width = 1.275;
+  const { model, body } = simulate([{ ...main, width }]);
+  const [, trim] = model.group.children;
+  const transform = new Matrix4(), trimTransform = new Matrix4(), vertex = new Vector3();
+  const positions = trim.geometry.attributes.position;
+  body.getMatrixAt(0, transform);
+  trim.getMatrixAt(0, trimTransform);
+  assert.deepEqual(trimTransform.elements, transform.elements);
+  const wheels = new Set();
+  for (let i = 0; i < positions.count; i++) {
+    vertex.fromBufferAttribute(positions, i);
+    if (vertex.y < 1e-6) wheels.add(`${Math.sign(vertex.x)}:${Math.sign(vertex.z)}`);
+    vertex.applyMatrix4(trimTransform);
+    assert.ok(Math.abs(vertex.z) <= width / 2 + 1e-6);
+  }
+  assert.equal(wheels.size, 4, "A wheel reaches the road at each corner");
+});
+
+for (const [kind, offset, onBridge] of [
+  ["residential", 0.43, false],
+  ["primary", 0.56, false],
+  ["primary", 0.56, true],
+]) {
+  test(`all tires meet the asphalt on a ${kind} ${onBridge ? "bridge" : "road"}`, () => {
+    const road = { ...main, kind, width: 4, bridge: onBridge ? "yes" : undefined };
+    const height = () => 7;
+    const lift = onBridge ? 3.2 : 0;
+    const profiles = onBridge ? new Map([[road.id, { depth: 0.5, sample: () => lift }]]) : undefined;
+    const [asphalt] = streets([road], height, [], undefined, [], profiles).children;
+    const { group } = traffic([road], height, profiles);
+    const [, trim] = group.children;
+    const matrix = new Matrix4();
+    trim.getMatrixAt(0, matrix);
+    const positions = trim.geometry.attributes.position;
+    const wheel = new Vector3();
+    const ray = new Raycaster();
+    const down = new Vector3(0, -1, 0);
+    const tested = new Set();
+    for (let i = 0; i < positions.count; i++) {
+      wheel.fromBufferAttribute(positions, i);
+      if (Math.abs(wheel.y) > 1e-6) continue;
+      tested.add(`${Math.sign(wheel.x)}:${Math.sign(wheel.z)}`);
+      wheel.applyMatrix4(matrix);
+      ray.set(new Vector3(wheel.x, wheel.y + 2, wheel.z), down);
+      const [hit] = ray.intersectObject(asphalt);
+      assert.ok(hit, "A tire touches the rendered road mesh");
+      assert.ok(Math.abs(hit.point.y - (height() + offset + lift)) < 1e-6);
+      assert.ok(Math.abs(wheel.y - hit.point.y) < 1e-6, "Wheel bottom and asphalt share an elevation");
+    }
+    assert.equal(tested.size, 4);
+  });
+}
+
+test("cars blend asphalt elevation between road classes", () => {
+  const next = { ...road("next", [[115, 0], [140, 0]]), kind: "primary" };
+  const { trace } = simulate([main, next]);
+  const samples = trace((car) => car.x > 122);
+  const across = samples.findIndex((car) => car.x > 115);
+  assert.ok(Math.abs(samples[across].y - samples[across - 1].y) < 0.01);
+  assert.ok(Math.abs(samples[0].y - 0.43) < 1e-6);
+  assert.ok(Math.abs(samples.at(-1).y - 0.56) < 1e-6);
 });
 
 test("cars take a right-angle turn without position, yaw or visibility jumps", () => {
@@ -157,14 +235,14 @@ test("Gemlik graph contains connected roads and sharp turns and shows fewer nigh
   assert.ok(stats.intersections > 0);
   assert.ok(stats.sharpTurns > 0);
   const model = traffic(vectors.roads, height, profiles);
-  const [body, glass] = model.group.children;
+  const [body, trim] = model.group.children;
   const { carVisibility } = body.geometry.attributes;
   const visible = () => [...carVisibility.array].filter((value) => value >= 0.5).length;
   model.setHour(14);
   const day = body.count, visibleDay = visible();
   model.setHour(2);
   const night = body.count, visibleNight = visible();
-  assert.equal(body.count, glass.count);
+  assert.equal(body.count, trim.count);
   assert.ok(day > night && night > 0);
   assert.ok(visibleDay > visibleNight && visibleNight > 0);
   model.setHour(14);

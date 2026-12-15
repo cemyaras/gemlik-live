@@ -1,0 +1,228 @@
+{
+  "processedData": {
+    "areaKinds": {
+      "grass": 5,
+      "park": 9,
+      "pedestrian": 1,
+      "pier": 1,
+      "water": 5,
+      "wood": 5
+    },
+    "bbox": [
+      29.1481,
+      40.4195,
+      29.1755,
+      40.4355
+    ],
+    "bounds": [
+      -512.65,
+      -544.26,
+      1855.3,
+      1288.82
+    ],
+    "contentSha256": {
+      "terrain.json": "c7135e4b9c60ca851abb1a7480663b7f373210bb075522efeecefd33260ed42b",
+      "vectors.json": "a022a018460b8e78006d8e34d161a2c67e8a96a10d1eed1b2c83526c3f084503"
+    },
+    "counts": {
+      "areas": 26,
+      "buildings": 5967,
+      "roads": 880,
+      "trees": 0,
+      "water": 1,
+      "waterways": 8
+    },
+    "crs": "EPSG:32635",
+    "footprintCleanup": {
+      "overtureSuppressed": 8,
+      "removedBySource": {
+        "OpenStreetMap": {
+          "boundarySliver": 2,
+          "degenerate": 2,
+          "tinyThin": 5
+        },
+        "Overture Maps": {
+          "boundarySliver": 0,
+          "degenerate": 0,
+          "tinyThin": 0
+        }
+      }
+    },
+    "footprintSources": {
+      "OpenStreetMap": 5705,
+      "Overture Maps": 262
+    },
+    "heightSources": {
+      "estimated": 5959,
+      "estimated from mapped floors": 7,
+      "mapped": 1
+    },
+    "origin": [
+      29.154,
+      40.431
+    ],
+    "overtureRelease": "2026-11-18.0",
+    "processed": {
+      "terrainUTC": "2026-12-15T12:08:21.535233+00:00",
+      "vectorsDate": "2026-12-15"
+    },
+    "rawSnapshot": {
+      "osm": {
+        "apiVersion": "0.6",
+        "inputs": {
+          "vectors/29.1481,40.4195,29.1755,40.4355.osm": {
+            "generator": "openstreetmap-cgimap 2.1.1 (3252456 spike-06.openstreetmap.org)",
+            "osmBase": null
+          },
+          "vectors/relation-20506020.osm": {
+            "generator": "openstreetmap-cgimap 2.1.1 (3152160 spike-06.openstreetmap.org)",
+            "osmBase": null
+          }
+        }
+      },
+      "retrievedUTC": null,
+      "sha256": {
+        "dem/N40E029.tif": "825c5cbb1dc27aca11a4229436490e6591d7e5fb646db6a45ce71c817d8eca96",
+        "vectors/29.1481,40.4195,29.1755,40.4355.osm": "6c8d96b11c575ba7dfe88f2d1a7ea5d101984fdc90210a013ad7345311971d66",
+        "vectors/buildings-2026-11-18.0-29.1481,40.4195,29.1755,40.4355.geojson": "4e4f85c8c24e8bad543b46a5dc22332c7d3bd3c7e7c2de612b9c2bf0d6ce26df",
+        "vectors/relation-20506020.osm": "b4ce07e25d180e9d4e093fffa1600bfc954ee92f91d485e57fcd961cf6301e6e"
+      }
+    },
+    "schema": {
+      "featureFields": {
+        "areas": [
+          "id",
+          "kind",
+          "rings"
+        ],
+        "buildings": [
+          "buildingType",
+          "height",
+          "heightSource",
+          "id",
+          "name",
+          "overtureId",
+          "provider",
+          "rings",
+          "source"
+        ],
+        "roads": [
+          "access",
+          "bridge",
+          "crossing",
+          "crossing:markings",
+          "foot",
+          "footway",
+          "id",
+          "kind",
+          "lanes",
+          "layer",
+          "maxspeed",
+          "name",
+          "oneway",
+          "path",
+          "surface",
+          "tunnel",
+          "width",
+          "widthSource"
+        ],
+        "trees": [],
+        "water": [
+          "id",
+          "rings"
+        ],
+        "waterways": [
+          "id",
+          "kind",
+          "layer",
+          "name",
+          "path",
+          "tunnel"
+        ]
+      },
+      "terrainFields": [
+        "bbox",
+        "credit",
+        "crs",
+        "dx",
+        "dz",
+        "elevations",
+        "height",
+        "originUTM",
+        "processedUTC",
+        "processing",
+        "rangeMetres",
+        "source",
+        "tiles",
+        "validSamples",
+        "verticalDatum",
+        "width",
+        "x0",
+        "z0"
+      ],
+      "vectorFields": [
+        "areas",
+        "bbox",
+        "bounds",
+        "buildings",
+        "meta",
+        "origin",
+        "outline",
+        "roads",
+        "trees",
+        "water",
+        "waterways"
+      ],
+      "vectorMetadataFields": [
+        "areaKinds",
+        "areaM2",
+        "attribution",
+        "crs",
+        "footprintCleanup",
+        "footprintSources",
+        "heightSources",
+        "overtureCandidates",
+        "overtureMatchedOSM",
+        "overtureOverlapSuppressed",
+        "overtureRelease",
+        "rawSnapshot",
+        "retrieved",
+        "roads",
+        "seaM2"
+      ]
+    },
+    "terrain": {
+      "height": 75,
+      "rangeMetres": [
+        0.0,
+        107.3536148071289
+      ],
+      "tiles": [
+        {
+          "sha256": "825c5cbb1dc27aca11a4229436490e6591d7e5fb646db6a45ce71c817d8eca96",
+          "sourceSize": [
+            3600,
+            3600
+          ],
+          "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N40_00_E029_00_DEM/Copernicus_DSM_COG_10_N40_00_E029_00_DEM.tif"
+        }
+      ],
+      "validSamples": 7275,
+      "width": 97
+    }
+  },
+  "raw": {
+    "osmApiVersion": "0.6",
+    "retrievedDate": null,
+    "sha256": {
+      "dem/N40E029.tif": "825c5cbb1dc27aca11a4229436490e6591d7e5fb646db6a45ce71c817d8eca96",
+      "vectors/29.1481,40.4195,29.1755,40.4355.osm": "6c8d96b11c575ba7dfe88f2d1a7ea5d101984fdc90210a013ad7345311971d66",
+      "vectors/29.1481,40.4265,29.1599,40.4355.osm": "2d4c3d473f5fcd406dbf5fb10248774fb877cbd5b63ce2b210866aaf34139603",
+      "vectors/buildings-2026-11-18.0-29.1481,40.4195,29.1755,40.4355.geojson": "4e4f85c8c24e8bad543b46a5dc22332c7d3bd3c7e7c2de612b9c2bf0d6ce26df",
+      "vectors/buildings-2026-11-18.0-29.1481,40.4265,29.1599,40.4355.geojson": "e40e7b6a5d5ff7e78d104bd5571ff8fe557fa62e58948d0cddb27e3deb2f33e7",
+      "vectors/relation-18998059.osm": "36b568adc852c81c9c287fe22ccd0a01d49628b6e19dc7cbff46b27d61e0c3fc",
+      "vectors/relation-20506020.osm": "b4ce07e25d180e9d4e093fffa1600bfc954ee92f91d485e57fcd961cf6301e6e"
+    }
+  },
+  "version": 1
+}

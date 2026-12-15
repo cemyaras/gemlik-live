@@ -10,6 +10,7 @@ const { outputFiles } = await build({
     contents: `export { buildRoadProfiles, isBridge, surfaceWaterway, waterwayMesh } from "./src/bridges";
       export { getHeight, Triangles } from "./src/geography";
       export { inlandWaterSurface } from "./src/landscape";
+      export { asphaltOffset } from "./src/road-surface";
       export { streets, traffic } from "./src/mobility";`,
     resolveDir: fileURLToPath(new URL("..", import.meta.url)),
   },
@@ -19,7 +20,8 @@ const { outputFiles } = await build({
   write: false,
 });
 const {
-  buildRoadProfiles, getHeight, isBridge, surfaceWaterway, waterwayMesh, streets, traffic, inlandWaterSurface, Triangles,
+  buildRoadProfiles, getHeight, isBridge, surfaceWaterway, waterwayMesh, streets, traffic,
+  inlandWaterSurface, Triangles, asphaltOffset,
 } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
 
 const ground = () => 0;
@@ -131,10 +133,13 @@ test("the street mesh and traffic share bridge elevation and omit enclosed road 
   deck.geometry.computeBoundingBox();
   assert.ok(deck.geometry.boundingBox.max.x < 100);
   assert.ok(deck.geometry.boundingBox.max.y > 5);
-  const cars = traffic([upper, hidden], ground, profiles).group.children[0];
+  const [cars, trim] = traffic([upper, hidden], ground, profiles).group.children;
   assert.equal(cars.count, 1);
-  const [x, y] = cars.instanceMatrix.array.slice(12, 14);
-  assert.ok(Math.abs(y - 1.14 - profiles.get("upper").sample(x + 60)) < 1e-5);
+  trim.geometry.computeBoundingBox();
+  const matrix = trim.instanceMatrix.array;
+  const tireBase = matrix[13] + matrix[5] * trim.geometry.boundingBox.min.y;
+  const asphalt = ground() + asphaltOffset(upper.kind) + profiles.get("upper").sample(matrix[12] + 60);
+  assert.ok(Math.abs(tireBase - asphalt) < 1e-5);
 });
 
 test("the active extract has bounded lifts and clearance over the Gemlik Kavşağı ramps", async () => {

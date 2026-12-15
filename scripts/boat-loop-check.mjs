@@ -98,7 +98,7 @@ test("small craft and ferry follow separate elongated loops in mapped water", (t
   assert.ok(piers.length);
   const { group, update } = boats(vectors);
   const [hulls, cabins, roofs, ferry] = group.children;
-  assert.equal(group.children.length, 4);
+  assert.equal(group.children.length, 5);
   assert.ok(ferry.isMesh && !ferry.isInstancedMesh && ferry.name.includes("simulated"));
   const parts = [hulls, cabins, roofs];
   assert.equal(hulls.count, 12);
@@ -136,16 +136,68 @@ test("small craft and ferry follow separate elongated loops in mapped water", (t
     t.diagnostic(`Ferry at ${time} s: x=${ferry.position.x.toFixed(2)}, z=${ferry.position.z.toFixed(2)}`);
   }
   t.diagnostic(`Ferry distance to mapped pier: ${ferryRoute.nearPier.toFixed(2)}–${ferryRoute.farPier.toFixed(2)} m`);
-  t.diagnostic("Draw calls with everything visible: 3 for the 12 small craft, 1 for the ferry");
+  t.diagnostic("Draw calls with everything visible: 3 for the 12 small craft, 1 for the ferry, 1 for their wakes");
 });
 
 test("without a mapped pier, small boats still animate and the ferry is omitted", () => {
   const { group, update } = boats({ ...vectors, areas: [] });
-  assert.equal(group.children.length, 3);
+  assert.equal(group.children.length, 4);
   const [hulls] = group.children;
   const before = new Matrix4(), after = new Matrix4();
   hulls.getMatrixAt(0, before);
   update(1);
   hulls.getMatrixAt(0, after);
   assert.ok(!before.equals(after));
+});
+
+test("the batched wakes trail the boats and their full strips clear water and pier edges", () => {
+  const { group, update } = boats(vectors);
+  const [hulls, , , ferry, wakes] = group.children;
+  assert.equal(wakes.name, "boat wakes (simulated)");
+  assert.ok(wakes.isMesh && wakes.material.transparent && !wakes.material.depthWrite);
+  const positions = wakes.geometry.attributes.position;
+  const count = hulls.count + 1;
+  const stride = positions.count / count;
+  assert.equal(wakes.geometry.index.count, count * (stride / 2 - 1) * 6);
+  const pose = new Matrix4(), heading = new Vector3(), center = new Vector3();
+  const point = new Vector3(), midpoint = new Vector3(), trail = new Vector3();
+  const corners = Array.from({ length: 4 }, () => new Vector3());
+  for (let t = 0; t <= ferryPeriod; t++) {
+    update(t);
+    for (let slot = 0; slot < count; slot++) {
+      if (slot < hulls.count) hulls.getMatrixAt(slot, pose);
+      else {
+        ferry.updateMatrix();
+        pose.copy(ferry.matrix);
+      }
+      center.setFromMatrixPosition(pose);
+      heading.set(0, 0, -1).transformDirection(pose);
+      const first = slot * stride;
+      trail.fromBufferAttribute(positions, first)
+        .add(point.fromBufferAttribute(positions, first + 1)).multiplyScalar(0.5).sub(center);
+      assert.ok(trail.dot(heading) < -2.6, "the wake starts behind the boat");
+      for (let row = 0; row < stride - 2; row += 2) {
+        midpoint.set(0, 0, 0);
+        for (const [i, corner] of corners.entries()) {
+          corner.fromBufferAttribute(positions, first + row + i);
+          assert.ok(corner.y > 0.32 && wakes.geometry.boundingSphere.containsPoint(corner));
+          midpoint.add(corner);
+        }
+        midpoint.multiplyScalar(0.25);
+        const radius = Math.max(...corners.map((corner) => corner.distanceTo(midpoint)));
+        const location = [midpoint.x, midpoint.z];
+        // Test a disk enclosing both triangles, including the space between sampled vertices.
+        assert.ok(water.some((a) => contains(location, a.rings) && distanceToEdges(midpoint, a.rings) > radius),
+          "wake triangles remain within mapped water");
+        assert.ok(piers.every((a) => !contains(location, a.rings) &&
+          distanceToEdges(midpoint, a.rings) > radius + 10), "wake clears the pier and moored craft");
+      }
+    }
+  }
+});
+
+test("no mapped water creates no wake or vessels", () => {
+  const { group, update } = boats({ ...vectors, water: [] });
+  assert.equal(group.children.length, 0);
+  update(10);
 });

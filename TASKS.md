@@ -30,14 +30,14 @@ The Orchestrator decides status changes and delegates the edit to Worker, which 
 
 | ID | Status | Priority | Depends on | Evidence / notes |
 | --- | --- | --- | --- | --- |
-| P0.1 | TODO | P0 | – | |
+| P0.1 | BLOCKED | P0 | – | Blocker: O1: the owner has not approved the final city-centre boundary. |
 | P0.2 | DONE | P0 | – | Owner decision 2026-12-14 (O3): compare desktop Chrome 1440×900 DPR 1 and Chrome mobile emulation 390×844 DPR 2 with coarse pointer. Compare frame time, load time, memory (JS heap proxy) and download size. Numeric targets are open and physical-device testing is deferred. |
 | P0.3 | DONE | P0 | – | baseline measurements started 2026-12-09; local preview build, software GL; Raw numbers + screenshots in docs/baseline/ (desktop 1440x900 and mobile 390x844 emulated, Chrome 158, local vite preview build, NOT the deployed site; software rendering SwiftShader, so frame time/memory not representative of real GPU); startup, transfer, heap, frame time, renderer.info (calls/triangles/geometries/textures via opt-in VITE_EXPOSE_RENDERER_INFO hook, absent from normal build); screenshots day/dusk/night/zoomed; no thresholds invented; artifacts .harness/artifacts/P0.3-BASELINE-20261209T121004Z/round-1,round-2; no independent Reviewer. Not measured: real GPU, iOS Safari, Android, throttled network. |
-| P0.4 | TODO | P0 | – | Owner chooses licence |
-| P0.5 | TODO | P0 | – | |
-| P0.6 | TODO | P0 | – | |
-| P0.7 | TODO | P0 | – | |
-| P0.8 | TODO | P0 | – | Ask owner before deleting anything |
+| P0.4 | BLOCKED | P0 | – | Owner chooses licence; Blocker: O4: the owner has not selected a code licence. |
+| P0.5 | BLOCKED | P0 | – | Blocker: Offline rebuild verified from the local snapshot. O11 external archive location and custody remain undecided. |
+| P0.6 | DONE | P0 | – | npm run check passed 49 Node tests, 27 Python tests and processed-data and manifest validation. The validation workflow runs the checks on main pushes and pull requests. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
+| P0.7 | DONE | P0 | – | Manifest matched the processed files, and offline reproduction from the verified raw snapshot matched both generated outputs. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
+| P0.8 | BLOCKED | P0 | – | Ask owner before deleting anything; Blocker: Deletion of the stale local branch and cache consolidation require explicit owner authorization. |
 | P1.1 | DONE | P1 early | P0.3 (soft) | Owner chose option B (cars stop casting shadows) 2026-12-09; build ✓ 2026-12-09; browser check pending; Owner chose option B (cars stop casting shadows) 2026-12-09; 71d8e95 removes car castShadow; build ✓; Reviewer APPROVE-WITH-GAPS (.harness/artifacts/P1.1-BROWSER-20261209T113000Z/round-1 and P1.1-VERIFY-20261209T112000Z/round-1): desktop+mobile browser check passed on preview, pre-fix control ghost ratio 0.471/0.228 vs fixed 0.038/0.049 (pixel check is heuristic), smoke + same-origin ✓, 0 console errors. Not verified: iOS Safari, real GPU, other hours, 1280×720. |
 | P1.2 | DONE | P1 early | P0.3 (soft) | road width calibration started 2026-12-09; Road-building overlap (scripts/road_building_overlap.py) 5,628 -> 364 m² road-only (10,793 -> 637 m² with shoulders); secondary 9 / tertiary 6.8 m kept; ids identical, vectors.json deterministic (2 runs same sha256); verify-only + build + smoke ✓; Reviewer APPROVE-WITH-GAPS (round 1-2), round-3 fixes (pedestrian floor, clearance histogram) not re-reviewed; artifacts .harness/artifacts/P1.2-20261209T140000Z/round-1..3. Open: visual check of narrow streets/cars not done (SwiftShader policy), residential median 2.1 m mostly at floor, residential<service inversion, 'near zero' = 94% reduction awaiting owner acceptance; Reopened for current-tree validation and narrow-road car body overhang (straight 2 m segment).; Owner accepted 93.5% unique road-only overlap reduction (5607.8 to 364.4 m², 10710.2 to 637.4 m² with old/current shoulders). Current data validation and round-3 pedestrian floor and histogram reproduced. Narrow-car clearance corrected, 8 Node and 18 Python tests, build, Chrome 158 Apple M3 desktop/mobile closeup and smoke passed. Review and measurement artifacts .harness/artifacts/P1.2-20261212T215045Z/round-1.; Historical pending browser and owner items above are superseded and closed. Round 1 follow-up for hypothetical mapped roads too narrow for a car.; Round 1 follow-up excludes roads below the 1.275 m minimum car body width and tests the boundary. Final code passed 11 Node tests and build. Final Chrome 158 Apple M3 desktop and coarse mobile road closeups passed with zero warnings. Cumulative review evidence: .harness/artifacts/P1.2-20261212T215045Z/round-2.; Reviewer APPROVE round 2 (.harness/artifacts/P1.2-20261212T215045Z/round-2). 11 Node tests, build, verify-only and desktop/mobile checks passed. Owner accepted 93.5% unique road-only overlap reduction. Median width hierarchy preserved: secondary 9 m, tertiary 6.8 m, residential 2.1 m. |
 | P1.3 | DONE | P1 | P0.3 (soft) | Boat-loop checks passed for bow alignment and swept-hull clearance; desktop pier capture checked; Round 2 reviewer APPROVE (.harness/artifacts/CITY-20261213T185401Z/round-2); build passed; preview smoke timed out |
@@ -45,16 +45,16 @@ The Orchestrator decides status changes and delegates the edit to Worker, which 
 | P1.5 | DONE | P1 | P0.3 (soft) | Tree clearance checks passed with zero overlaps across 3,566 trees; desktop tree capture checked; Round 2 reviewer APPROVE (.harness/artifacts/CITY-20261213T185401Z/round-2); build passed; preview smoke timed out |
 | P1.6 | DONE | P1 early | P0.3 (soft) | grid convergence for compass and sun azimuth started 2026-12-09; gridConvergence(lon,lat) in src/geography.ts; γ=+1.397° at origin (TS 1.397319° vs pyproj 1.397323°, scripts/grid_convergence.py PASS); sun azimuth rotated into grid axes, orientNorth() aligns to true meridian; build ✓; smoke ✓ desktop+mobile; artifacts .harness/artifacts/P1.6-20261209T153000Z/round-1; no independent Reviewer. Not verified: shadow/N alignment visually in a browser (SwiftShader policy); convergence variation across area (~0.003°) ignored; home view still grid-aligned |
 | P1.7 | DONE | P1 early | P0.3 (soft) | Measuring footprint area, thinness and study-area boundary contact before pipeline cleanup.; Python suite 21/21 and data verification passed; seven OSM slivers removed, retained attributes unchanged; stricter duplicate rule preserved the regenerated output; Round 2 reviewer APPROVE (.harness/artifacts/CITY-20261213T185401Z/round-2); build passed; preview smoke timed out |
-| P1.8 | TODO | P1 | P0.3 (soft) | |
-| P1.9 | TODO | P1 | P0.3 (soft) | |
+| P1.8 | DONE | P1 | P0.3 (soft) | Pipeline checks passed for OSM building types, including 17 mosque-tagged and 20 school-tagged footprints. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
+| P1.9 | DONE | P1 | P0.3 (soft) | Offline rebuild from checksummed raw inputs reproduced the extract. Explicit refresh uses a new snapshot directory. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
 | P1.10 | DONE | P1 early | P0.3 (soft) | Default-language behaviour needs owner input (O7 OPEN, `PROJECT_DECISIONS.md:40`); do not decide unilaterally; not a gate column in ROADMAP; Owner resolved O7 on 2026-12-14. See docs/PROJECT_DECISIONS.md.; Production build and language checks passed. Native Chrome verified Turkish and English browser defaults, translated UI and original OSM names. Reviewer APPROVE: .harness/artifacts/PERF-20261214T075722Z/round-2 |
-| P2.1 | IN_PROGRESS | P2 early | – | Research; no source adopted before O6; Research started with a reproducible local building-height source and terrain sample check. |
+| P2.1 | DONE | P2 early | – | Research; no source adopted before O6; Research started with a reproducible local building-height source and terrain sample check.; DATA_SOURCES.md §6 compares candidate coverage, accuracy, terms and reproducibility, recommends next steps, and records a cached sample with 5,959 fallback heights, 7 estimates from mapped floors and 1 mapped height. |
 | P2.2 | BLOCKED | P2 | P2.1 | Blocked by O6 (OPEN, `PROJECT_DECISIONS.md:39`); ROADMAP:44 |
-| P2.3 | TODO | P2 | – | Licence rules apply (O5 OPEN, `PROJECT_DECISIONS.md:38`) |
+| P2.3 | DONE | P2 | – | Licence rules apply (O5 OPEN, `PROJECT_DECISIONS.md:38`); DATA_SOURCES.md §6 compares bare-earth alternatives and documents DSM error. Five sampled shoreline bases were plausible at 1.62–3.19 m above EGM2008. Independent local accuracy remains unverified. |
 | P2.4 | DONE | P2 | – | Bridge and ribbon tests passed; data verification and coverage audit passed; D575 clearance about 4.90 m in the model; D575 and Karsak checked on desktop and emulated mobile; Round 2 reviewer APPROVE (.harness/artifacts/CITY-20261213T185401Z/round-2); build passed; preview smoke timed out |
-| P2.5 | TODO | P2 | – | |
-| P2.6 | TODO | P2 | – | |
-| P2.7 | TODO | P2 | P0.6 | ROADMAP:49 |
+| P2.5 | DONE | P2 | – | Road tag handling and documentation passed review. Processed-data verification and the deterministic suite passed. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
+| P2.6 | DONE | P2 | – | Mapped types select estimated landmark treatment. OSM-ID overrides exempt Gemlik Cemevi and label hand-modelled landmarks in the inspection card. Desktop and emulated mobile checks passed. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
+| P2.7 | DONE | P2 | P0.6 | ROADMAP:49; Blocker: P0.6 must complete before closing the accuracy report work.; P0.6 is done. Accuracy reporting can proceed.; After P0.6 approval, scratch rebuild and verify-only both printed the accuracy report. Both outputs matched scripts/accuracy_report.py and the table in DATA_SOURCES.md §5 exactly. npm run check passed all 49 Node and 27 Python tests, data verification and manifest comparison. |
 | P3.1 | BLOCKED | P3 | P0.1, P0.3 | Blocked by O1 (OPEN, `PROJECT_DECISIONS.md:34`); ROADMAP:57 |
 | P3.2 | BLOCKED | P3 | P0.1, P0.3 | Blocked by O10 (OPEN, `PROJECT_DECISIONS.md:43`); ROADMAP:58 |
 | P3.3 | BLOCKED | P3 | P0.1, P0.3 | Blocked by O1 (OPEN, `PROJECT_DECISIONS.md:34`); ROADMAP:53 |
@@ -63,22 +63,22 @@ The Orchestrator decides status changes and delegates the edit to Worker, which 
 | P3.6 | BLOCKED | P3 | P0.1, P0.3 | Blocked by O1 (OPEN, `PROJECT_DECISIONS.md:34`); ROADMAP:53 |
 | P4.1 | DONE | P4 | P0.3 | Targets from owner (O3 OPEN); only measure and compare; Production build passed. Native Chrome desktop and emulated mobile dropped from 60 idle renders to zero over about 0.5 s and zoom woke one frame. Native same-window tab switch held frame and day-cycle time for 600 ms and both resumed on return. Reviewer APPROVE: .harness/artifacts/PERF-20261214T075722Z/round-2 |
 | P4.2 | DONE | P4 | P0.2, P0.3 | ROADMAP:71; Production build passed. Native Chrome compared both O3 profiles. Coarse-pointer mobile canvas width fell from 682 to 585 px and MSAA was disabled. Frame, ready, JS heap and transfer samples recorded in PROJECT_STATUS.md. Reviewer APPROVE: .harness/artifacts/PERF-20261214T075722Z/round-2 |
-| P4.3 | TODO | P4 | P0.3 | |
+| P4.3 | IN_REVIEW | P4 | P0.3 | |
 | P4.4 | DONE | P4 | P0.3 | Production build and boat loop checks passed. Twelve moving boats share three instanced draw calls. Native Chrome scene draw calls fell from 384 to 351 on desktop and 370 to 343 on emulated mobile. Reviewer APPROVE: .harness/artifacts/PERF-20261214T075722Z/round-2 |
-| P4.5 | TODO | P4 | P0.3 | |
+| P4.5 | DONE | P4 | P0.3 | Vite produced a lazy dialog bundle of 12.46 kB (5.18 kB gzip). Main transfer was 204.16 kB gzip versus 204.86 kB before UI changes. Desktop and emulated mobile Chrome confirmed lazy loading. Pages served the same deployed vectors at 451650 compressed bytes versus 1687464 identity bytes. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
 | P5.1 | BLOCKED | P5 | – | Blocked by O2 (OPEN, `PROJECT_DECISIONS.md:35`); ROADMAP:78 |
 | P5.2 | BLOCKED | P5 | – | Blocked by O2 (`PROJECT_DECISIONS.md:35`); ROADMAP:78 |
 | P5.3 | BLOCKED | P5 | P0.3 | Blocked by O2 (`PROJECT_DECISIONS.md:35`); ROADMAP:78, :84 |
 | P5.4 | BLOCKED | P5 | – | Blocked by O2 (`PROJECT_DECISIONS.md:35`); ROADMAP:78 |
 | P5.5 | BLOCKED | P5 | P2.6 | Blocked by O2 (`PROJECT_DECISIONS.md:35`); ROADMAP:78, :86 |
 | P6.1 | BLOCKED | P6 | – | Blocked by O9 (OPEN, `PROJECT_DECISIONS.md:42`); ROADMAP:92 |
-| P6.2 | IN_PROGRESS | P6 | – | |
-| P6.3 | IN_PROGRESS | P6 | – | |
-| P6.4 | IN_PROGRESS | P6 | – | |
-| P6.5 | TODO | P6 | – | Research and design only; outcome feeds O8 |
+| P6.2 | IN_PROGRESS | P6 | – | Reviewer CHANGES_REQUESTED: .harness/artifacts/LIVESTYLE-20261214T144634Z/round-2. Tire contact on graded bridge decks still needs pitch and roll to follow the surface. The review correction limit was reached. |
+| P6.3 | IN_REVIEW | P6 | – | |
+| P6.4 | IN_REVIEW | P6 | – | |
+| P6.5 | BLOCKED | P6 | – | Research and design only; outcome feeds O8; Blocker: Three providers and a proposed design are documented in docs/weather.md. O8 provider choice remains open. |
 | P6.6 | BLOCKED | P6 | P6.5 | Blocked by O8 (OPEN, `PROJECT_DECISIONS.md:41`); ROADMAP:97 |
 | P7.1 | DONE | P7 | – | Switcher per O7 (OPEN, `PROJECT_DECISIONS.md:40`); not a gate column in ROADMAP; Owner resolved O7 on 2026-12-14. See docs/PROJECT_DECISIONS.md.; Production build passed. Native Chrome verified TR and EN switching, saved selection after reload and no horizontal overflow at 320, 721, 768 and 800 px in either locale. Reviewer APPROVE: .harness/artifacts/PERF-20261214T075722Z/round-2 |
-| P7.2 | TODO | P7 | – | |
-| P7.3 | TODO | P7 | – | |
-| P7.4 | TODO | P7 | – | |
-| P7.5 | TODO | P7 | – | |
+| P7.2 | IN_REVIEW | P7 | – | |
+| P7.3 | DONE | P7 | – | Desktop and emulated mobile inspection checks passed for building type, provenance and OSM links. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
+| P7.4 | DONE | P7 | – | Strict TypeScript production build and desktop and emulated mobile smoke passed after cleaning up shared types, dialog access and UI wiring. Reviewer APPROVE: .harness/artifacts/REMAIN-20261215T060000Z/round-2. |
+| P7.5 | DONE | P7 | – | README.md and AGENTS.md document npm run build, npm run check, Chrome smoke, rebuild documentation and GitHub Pages deployment. The production build, geography and Python tests, processed-data verification and manifest check passed. |

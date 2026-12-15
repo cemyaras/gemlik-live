@@ -25,7 +25,7 @@
       <nav data-label="navLabel">
         <button id="explore" class="tab active">
           <i data-icon="orbit"></i><span data-text="explore"></span></button
-        ><button id="sources" class="tab">
+        ><button id="sources" class="tab" aria-haspopup="dialog">
           <i data-icon="database"></i><span data-text="sources"></span>
         </button>
       </nav>
@@ -66,6 +66,23 @@
           </div>
         </section>
         <section class="panel">
+          <h2 id="weatherHeading"><i data-icon="cloud"></i><span data-text="simulatedWeather"></span></h2>
+          <div id="weather" role="group" aria-labelledby="weatherHeading">
+            <button type="button" data-weather="clear" aria-pressed="true">
+              <i data-icon="sun"></i><span data-text="weatherClear"></span>
+            </button>
+            <button type="button" data-weather="rain" aria-pressed="false">
+              <i data-icon="cloud-rain"></i><span data-text="weatherRain"></span>
+            </button>
+            <button type="button" data-weather="snow" aria-pressed="false">
+              <i data-icon="snowflake"></i><span data-text="weatherSnow"></span>
+            </button>
+            <button type="button" data-weather="fog" aria-pressed="false">
+              <i data-icon="cloud-fog"></i><span data-text="weatherFog"></span>
+            </button>
+          </div>
+        </section>
+        <section class="panel">
           <h2><i data-icon="layers-3"></i><span data-text="layers"></span></h2>
           <div id="layers"></div>
         </section>
@@ -75,13 +92,15 @@
           <div><span data-text="pan"></span><kbd data-text="rightDrag"></kbd></div>
           <div><span data-text="zoom"></span><kbd data-text="zoomGesture"></kbd></div>
         </section>
-        <button id="credits" class="credits">
+        <button id="credits" class="credits" aria-haspopup="dialog">
           <i data-icon="info"></i><span data-text="credits"></span>
         </button>
       </aside>
       <section class="stage" data-label="stageLabel">
         <canvas
           id="city"
+          tabindex="0"
+          aria-describedby="keyboardHelp"
           data-label="canvasLabel"
         ></canvas>
         <div class="stage-title"><span class="live-dot"></span><span data-text="stageTitle"></span></div>
@@ -109,7 +128,9 @@
           </button>
         </div>
         <div id="status" role="status"></div>
+        <p id="keyboardHelp" class="visually-hidden" data-text="keyboardHelp"></p>
         <div id="inspection" hidden></div>
+        <div id="inspectionAnnouncement" class="visually-hidden" role="status"></div>
         <div class="locator">
           <canvas
             id="locator"
@@ -129,55 +150,9 @@
     <footer>
       <span><span class="foot-dot"></span><span data-text="footerPlace"></span></span
       ><span class="metric" id="coverage"></span
-      ><button id="footSources" data-text="footerSources"></button
+      ><button id="footSources" aria-haspopup="dialog" data-text="footerSources"></button
       ><span class="build-stamp" id="buildStamp"></span>
     </footer>
-    <dialog id="dataDialog" aria-labelledby="dataDialogTitle">
-      <div class="dialog-head">
-        <div class="kicker" data-text="documentation"></div>
-        <button class="close" data-label="closeSources">
-          <i data-icon="x"></i>
-        </button>
-      </div>
-      <h2 id="dataDialogTitle"><span data-text="sources"></span><span class="heading-period">.</span></h2>
-      <p class="lede" data-text="dialogLede"></p>
-      <div id="summary"></div>
-      <article>
-        <h3><span class="swatch mapped"></span><span data-text="mapped"></span></h3>
-        <p data-text="mappedInfo"></p>
-        <p>
-          <a
-            href="https://www.openstreetmap.org/copyright"
-            target="_blank"
-            rel="noopener"
-            data-text="osmCredit"></a
-          >
-          ·
-          <a
-            href="https://docs.overturemaps.org/attribution/"
-            target="_blank"
-            rel="noopener"
-            data-text="overtureCredit"></a
-          >
-        </p>
-      </article>
-      <article>
-        <h3><span class="swatch measured"></span><span data-text="measured"></span></h3>
-        <p data-text="measuredInfo"></p>
-        <a
-          href="https://registry.opendata.aws/copernicus-dem/"
-          target="_blank"
-          rel="noopener"
-          data-text="demSource"></a
-        >
-      </article>
-      <article>
-        <h3><span class="swatch estimated"></span><span data-text="estimated"></span></h3>
-        <p data-text="estimatedInfo"></p>
-        <p data-text="mobilityProvenance"></p>
-        <p data-text="iskeleProvenance"></p>
-      </article>
-    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

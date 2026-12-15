@@ -24,12 +24,14 @@ CREDIT = ("produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Ai
           "provided under COPERNICUS by the European Union and ESA; all rights reserved.")
 
 
-def get_tile(lat, lon, cache):
+def get_tile(lat, lon, cache, *, allow_download=True):
     key = f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}{'E' if lon >= 0 else 'W'}{abs(lon):03d}"
     name = f"Copernicus_DSM_COG_10_{key[:3]}_00_{key[3:]}_00_DEM"
     url = f"{BASE_URL}/{name}/{name}.tif"
     path = cache / f"{key}.tif"
     if not path.exists():
+        if not allow_download:
+            raise FileNotFoundError(f"Missing cached DEM input: {path}")
         cache.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=cache, delete=False) as handle:
             download = Path(handle.name)
@@ -48,7 +50,7 @@ def get_tile(lat, lon, cache):
     return path, {"url": url, "sha256": digest}
 
 
-def generate(bounds, spacing, cache):
+def generate(bounds, spacing, cache, *, allow_download=True, record=None):
     west, south, east, north = bounds
     if not (west < east and south < north and spacing > 0):
         raise ValueError("Expected west,south,east,north and positive spacing")
@@ -69,7 +71,9 @@ def generate(bounds, spacing, cache):
         *rasterio.transform.array_bounds(height, width, transform), densify_pts=21)
     for lat in range(math.floor(tile_bounds[1]), math.ceil(tile_bounds[3])):
         for lon in range(math.floor(tile_bounds[0]), math.ceil(tile_bounds[2])):
-            path, info = get_tile(lat, lon, cache)
+            path, info = get_tile(lat, lon, cache, allow_download=allow_download)
+            if record is not None:
+                record(path, digest=info["sha256"])
             with rasterio.open(path) as source:
                 reproject(rasterio.band(source, 1), data, dst_transform=transform, dst_crs=CRS,
                           src_nodata=source.nodata, dst_nodata=np.nan, init_dest_nodata=False,

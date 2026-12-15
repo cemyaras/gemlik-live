@@ -1,6 +1,8 @@
 import * as T from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Height, Point, Road } from "./geography";
 import { hash, random } from "./geography";
+import { asphaltOffset } from "./road-surface";
 import { isBridge, isTunnel, roadPath } from "./bridges";
 import type { RoadProfiles } from "./bridges";
 
@@ -26,12 +28,13 @@ type Route = {
   offset: number;
   profile: ReturnType<RoadProfiles["get"]>;
   carScale: number;
+  asphaltOffset: number;
   laneOffset: number;
   ends: [boolean, boolean];
   edges: Partial<Record<Direction, Edge>>;
 };
 type Edge = { route: Route; direction: Direction; exits: Turn[]; weight: number };
-type Turn = { edge: Edge; yaw: number; scale: number; weight: number };
+type Turn = { edge: Edge; yaw: number; scale: number; asphaltOffset: number; weight: number };
 const angleDelta = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const pointKey = ([x, z]: Point) => `${x},${z}`;
 const heading = (route: Route, segment: number, direction: Direction) =>
@@ -57,7 +60,7 @@ function makeRoute(way: Way, first: number, last: number, profiles?: RoadProfile
   const edgeClearance = Math.max(0, (road.width - BODY_WIDTH * carScale) / 2);
   const route: Route = {
     path, distances, yaw, total: distances[distances.length - 1], offset: way.total,
-    profile: profiles?.get(road.id), carScale,
+    profile: profiles?.get(road.id), carScale, asphaltOffset: asphaltOffset(road.kind),
     laneOffset: Math.min(1.55, road.width * 0.19, edgeClearance),
     ends: [first === 0, last === way.path.length - 1], edges: {},
   };
@@ -130,6 +133,7 @@ export function buildTrafficGraph(roads: TrafficRoad[], profiles?: RoadProfiles)
         edge.weight += 1 - bend / Math.PI;
         edge.exits.push({
           edge: next, yaw: incoming + angle / 2, scale: Math.min(a.route.carScale, b.route.carScale),
+          asphaltOffset: (a.route.asphaltOffset + b.route.asphaltOffset) / 2,
           weight: edge.weight,
         });
         turns++;
@@ -148,6 +152,81 @@ function chooseTurn(edge: Edge, rng: () => number) {
     if (choice < edge.exits[i].weight) return edge.exits[i];
 }
 
+type CarRing = [halfWidth: number, y: number, rear: number, front: number, bevel: number];
+
+function carShell(rings: CarRing[]) {
+  const positions: number[] = [];
+  const corners = rings.map(([w, y, rear, front, b]) => [
+    [-w, y, rear + b], [-w + b, y, rear], [w - b, y, rear], [w, y, rear + b],
+    [w, y, front - b], [w - b, y, front], [-w + b, y, front], [-w, y, front - b],
+  ]);
+  for (let i = 1; i < corners.length; i++) {
+    const lower = corners[i - 1], upper = corners[i];
+    for (let j = 0; j < lower.length; j++) {
+      const k = (j + 1) % lower.length;
+      positions.push(...lower[j], ...upper[j], ...upper[k], ...lower[j], ...upper[k], ...lower[k]);
+    }
+  }
+  const top = corners[corners.length - 1], bottom = corners[0];
+  for (let i = 1; i < top.length - 1; i++) {
+    positions.push(...top[0], ...top[i + 1], ...top[i]);
+    positions.push(...bottom[0], ...bottom[i], ...bottom[i + 1]);
+  }
+  const shape = new T.BufferGeometry();
+  shape.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
+  shape.computeVertexNormals();
+  return shape;
+}
+
+function carGeometry() {
+  const hull = carShell([
+    [0.55, 0.27, -1.7, 1.7, 0.17],
+    [0.85, 0.61, -1.95, 1.95, 0.18],
+    [0.82, 0.83, -1.77, 1.77, 0.19],
+    [0.76, 0.88, -1.63, 1.65, 0.17],
+  ]);
+  const cabinTop: CarRing = [0.61, 1.42, -0.88, 0.32, 0.12];
+  const roof = carShell([
+    cabinTop,
+    [0.57, 1.49, -0.83, 0.28, 0.11],
+  ]);
+  const cabin = carShell([
+    [0.74, 0.87, -1.45, 1, 0.16],
+    cabinTop,
+  ]);
+  const details: T.BufferGeometry[] = [];
+  const addDetail = (shape: T.BufferGeometry, hex: string, lamp = 0) => {
+    const part = shape.index ? shape.toNonIndexed() : shape;
+    if (part !== shape) shape.dispose();
+    // All parts share position/normal attributes. No material samples a texture.
+    part.deleteAttribute("uv");
+    const count = part.attributes.position.count;
+    const colors = new Float32Array(count * 3), color = new T.Color(hex);
+    for (let i = 0; i < count; i++) color.toArray(colors, i * 3);
+    part.setAttribute("color", new T.BufferAttribute(colors, 3));
+    part.setAttribute("carLamp", new T.BufferAttribute(new Float32Array(count).fill(lamp), 1));
+    details.push(part);
+  };
+  addDetail(cabin, "#465c64");
+  for (const side of [-1, 1]) {
+    const halfWidth = BODY_WIDTH / 2;
+    for (const z of [-1.24, 1.24]) {
+      addDetail(new T.CylinderGeometry(0.30, 0.30, 0.19, 12)
+        .rotateZ(Math.PI / 2).translate(side * (halfWidth - 0.12), 0.3, z), "#262b2e");
+      addDetail(new T.CylinderGeometry(0.16, 0.16, 0.06, 8)
+        .rotateZ(Math.PI / 2).translate(side * (halfWidth - 0.031), 0.3, z), "#a1a7a7");
+    }
+    addDetail(new T.BoxGeometry(0.31, 0.13, 0.17).rotateX(0.52)
+      .translate(side * 0.53, 0.78, 1.83), "#e6ddc5", 1);
+    addDetail(new T.BoxGeometry(0.33, 0.13, 0.15).rotateX(-0.52)
+      .translate(side * 0.53, 0.78, -1.83), "#943c36", -1);
+  }
+  const body = mergeGeometries([hull, roof])!;
+  const trim = mergeGeometries(details)!;
+  for (const geometry of [hull, roof, ...details]) geometry.dispose();
+  return { body, trim };
+}
+
 function carMaterial(material: T.MeshStandardMaterial, night?: { value: number }) {
   material.onBeforeCompile = (shader) => {
     if (night) shader.uniforms.uNight = night;
@@ -155,16 +234,16 @@ function carMaterial(material: T.MeshStandardMaterial, night?: { value: number }
       "void main() {",
       `attribute float carVisibility;
        varying float vCarVisibility;
-       ${night ? "varying vec3 vCarLocal;" : ""}
+       ${night ? "attribute float carLamp; varying float vCarLamp;" : ""}
        void main() {
          vCarVisibility = carVisibility;
-         ${night ? "vCarLocal = position;" : ""}`,
+         ${night ? "vCarLamp = carLamp;" : ""}`,
     );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "void main() {",
         `varying float vCarVisibility;
-         ${night ? "varying vec3 vCarLocal; uniform float uNight;" : ""}
+         ${night ? "varying float vCarLamp; uniform float uNight;" : ""}
          float dither2(vec2 p) {
            return 2.0 * mod(p.x + p.y, 2.0) + mod(p.y, 2.0);
          }
@@ -176,14 +255,13 @@ function carMaterial(material: T.MeshStandardMaterial, night?: { value: number }
     if (night) shader.fragmentShader = shader.fragmentShader.replace(
       "#include <emissivemap_fragment>",
       `#include <emissivemap_fragment>
-       // Paired lamps wrap from the front onto the top of the bumper so they read from above.
-       float lampX = abs(vCarLocal.x);
-       float lamps = smoothstep(.34, .38, lampX) * (1.0 - smoothstep(.72, .76, lampX))
-         * smoothstep(1.62, 1.76, vCarLocal.z) * smoothstep(.12, .24, vCarLocal.y);
-       totalEmissiveRadiance += vec3(1.0, .88, .61) * lamps * uNight * 2.5;`,
+       float headlights = max(vCarLamp, 0.0);
+       float taillights = max(-vCarLamp, 0.0);
+       totalEmissiveRadiance += uNight * (vec3(2.5, 2.05, 1.3) * headlights
+         + vec3(1.8, 0.07, 0.03) * taillights);`,
     );
   };
-  material.customProgramCacheKey = () => night ? "traffic-body" : "traffic-glass";
+  material.customProgramCacheKey = () => night ? "traffic-trim" : "traffic-body";
   return material;
 }
 
@@ -208,26 +286,27 @@ export function traffic(roads: Road[], height: Height, profiles?: RoadProfiles) 
   });
 
   const night = { value: 0 };
+  const geometry = carGeometry();
   const body = new T.InstancedMesh(
-    new T.BoxGeometry(BODY_WIDTH, 0.77, 3.9),
-    carMaterial(new T.MeshStandardMaterial({ roughness: 0.56 }), night),
+    geometry.body,
+    carMaterial(new T.MeshStandardMaterial({ roughness: 0.46 })),
     count,
   );
-  const glass = new T.InstancedMesh(
-    new T.BoxGeometry(1.43, 0.61, 1.98),
-    carMaterial(new T.MeshStandardMaterial({ color: "#536c73", roughness: 0.35 })),
+  const trim = new T.InstancedMesh(
+    geometry.trim,
+    carMaterial(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.52 }), night),
     count,
   );
   const visibility = new T.InstancedBufferAttribute(new Float32Array(count), 1);
   visibility.setUsage(T.DynamicDrawUsage);
   body.geometry.setAttribute("carVisibility", visibility);
-  glass.geometry.setAttribute("carVisibility", visibility);
+  trim.geometry.setAttribute("carVisibility", visibility);
   const colors = ["#e6e4d5", "#faf7e9", "#b45442", "#53777a", "#d4a44e", "#596b74", "#83918b"];
   cars.forEach((_, i) => body.setColorAt(i, new T.Color(colors[Math.floor(rng() * colors.length)])));
-  group.add(body, glass);
-  body.frustumCulled = glass.frustumCulled = false;
+  group.add(body, trim);
+  body.frustumCulled = trim.frustumCulled = false;
   body.instanceMatrix.setUsage(T.DynamicDrawUsage);
-  glass.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  trim.instanceMatrix.setUsage(T.DynamicDrawUsage);
 
   const obj = new T.Object3D();
   const smoothstep = T.MathUtils.smoothstep;
@@ -236,7 +315,7 @@ export function traffic(roads: Road[], height: Height, profiles?: RoadProfiles) 
   const updateVisibility = () => {
     for (let i = 0; i < cars.length; i++)
       visibility.setX(i, cars[i].endFade * T.MathUtils.clamp(activity - i, 0, 1));
-    body.count = glass.count = Math.ceil(activity);
+    body.count = trim.count = Math.ceil(activity);
     visibility.needsUpdate = true;
   };
 
@@ -274,6 +353,7 @@ export function traffic(roads: Road[], height: Height, profiles?: RoadProfiles) 
       const f = along / segment;
       const baseYaw = heading(route, j, direction);
       let yaw = baseYaw, scale = route.carScale, lane = route.laneOffset;
+      let roadY = route.asphaltOffset;
       // Share the tangent at a polyline vertex so both heading and lane position stay continuous.
       const cornerDistance = Math.min(3, segment / 2);
       if (j > 0 && along < cornerDistance)
@@ -289,20 +369,19 @@ export function traffic(roads: Road[], height: Height, profiles?: RoadProfiles) 
         const t = smoothstep(Math.min(startDistance, endDistance), 0, junctionDistance);
         lane *= t;
         scale = T.MathUtils.lerp(junction.scale, scale, t);
+        roadY = T.MathUtils.lerp(junction.asphaltOffset, roadY, t);
         yaw += angleDelta(yaw, junction.yaw) * (1 - t);
       }
       const x = a[0] + f * (b[0] - a[0]) - Math.cos(yaw) * lane;
       const z = a[1] + f * (b[1] - a[1]) + Math.sin(yaw) * lane;
       obj.rotation.y = yaw;
       obj.scale.set(scale, 1, 1);
-      obj.position.set(x, height(x, z) + lift(route, chainage) + 1.14, z);
+      obj.position.set(x, height(x, z) + lift(route, chainage) + roadY, z);
       obj.updateMatrix();
       body.setMatrixAt(i, obj.matrix);
-      obj.position.y += 0.61;
-      obj.updateMatrix();
-      glass.setMatrixAt(i, obj.matrix);
+      trim.setMatrixAt(i, obj.matrix);
     }
-    body.instanceMatrix.needsUpdate = glass.instanceMatrix.needsUpdate = true;
+    body.instanceMatrix.needsUpdate = trim.instanceMatrix.needsUpdate = true;
     updateVisibility();
   };
   update(0);

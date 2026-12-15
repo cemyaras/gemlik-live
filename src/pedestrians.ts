@@ -2,7 +2,7 @@ import * as T from "three";
 import { isBridge, isTunnel, roadPath, surfaceWaterway } from "./bridges";
 import type { RoadProfiles } from "./bridges";
 import { bounds, contains, hash, random } from "./geography";
-import type { Height, Point, Rings, Road, Vectors } from "./geography";
+import type { Height, Point, Rings, Vectors } from "./geography";
 import { footpathKinds } from "./traffic";
 
 const walkingKinds = new Set(["footway", "pedestrian", "steps", "path"]);
@@ -13,7 +13,6 @@ const roadLift = 0.27;
 const areaLift = 0.18;
 const blocked = new Set(["private", "no"]);
 
-type Walkway = Road & { access?: string; foot?: string };
 type Way = { id: string; a: Point; b: Point; length: number; sample: (d: number) => number; lift: number; bridge: boolean };
 type Barrier =
   | { rings: Rings; water: boolean }
@@ -102,8 +101,8 @@ export function walkingRoutes(v: Vectors, height: Height, profiles: RoadProfiles
       }
     }
   }
-  for (const r of v.roads as Walkway[]) {
-    if (!walkingKinds.has(r.kind) || isTunnel(r) || blocked.has(r.foot ?? r.access ?? "")) continue;
+  for (const r of v.roads) {
+    if (!walkingKinds.has(r.kind) || isTunnel(r) || blocked.has(r.foot ?? r.generalAccess ?? "")) continue;
     const path = roadPath(r.path), bridge = isBridge(r), profile = profiles.get(r.id);
     let station = 0;
     for (let i = 1; i < path.length; i++) {
@@ -114,7 +113,7 @@ export function walkingRoutes(v: Vectors, height: Height, profiles: RoadProfiles
   }
   // Interior routes use parallel chords of the mapped polygon rather than points on its perimeter.
   for (const area of v.areas) {
-    if (area.kind !== "pedestrian") continue;
+    if (area.kind !== "pedestrian" || blocked.has(area.foot ?? area.generalAccess ?? "")) continue;
     const [x0, z0, x1, z1] = bounds(area.rings[0]), alongX = x1 - x0 >= z1 - z0;
     const across = alongX ? 1 : 0, along = 1 - across;
     const lo = alongX ? z0 : x0, hi = alongX ? z1 : x1;
@@ -141,28 +140,40 @@ export function walkingRoutes(v: Vectors, height: Height, profiles: RoadProfiles
   return routes;
 }
 
-const jackets = ["#aa5552", "#35809a", "#356679", "#d69d43", "#49936f", "#d3bcac", "#745483"];
+const jackets = ["#af5c54", "#39768b", "#4c5a74", "#ce9a53", "#508271", "#ded0bc", "#826478"];
 const skins = ["#dba987", "#aa755d", "#e2b391", "#805143"];
 const trousers = ["#323d53", "#505251", "#505b6b", "#5b4e4a"];
-const shoes = new T.Color("#292c32");
-const hair = new T.Color("#504035");
+const shoes = new T.Color("#302d30");
+const hair = ["#362b2b", "#594031", "#6a5141", "#706360", "#334e58", "#d5c1a3"].map((hex) => new T.Color(hex));
+const bags = ["#745446", "#444c52", "#e0c6a4"].map((hex) => new T.Color(hex));
 const turn = 0.72;
+
+function groundAt(way: Way, height: Height, x: number, z: number, d: number) {
+  return height(x, z) + way.lift + way.sample(d);
+}
 
 export function pedestrians(v: Vectors, height: Height, profiles: RoadProfiles) {
   const routes = walkingRoutes(v, height, profiles);
   const people = routes.flatMap((way) => {
     const rng = random(hash(way.id + ":walk"));
     const count = Math.floor(way.length / spacing + rng());
-    const yaw = Math.atan2(way.b[0] - way.a[0], way.b[1] - way.a[1]);
+    const dirX = (way.b[0] - way.a[0]) / way.length, dirZ = (way.b[1] - way.a[1]) / way.length;
+    const yaw = Math.atan2(dirX, dirZ);
     return Array.from({ length: count }, (_, i) => {
+      const style = random(hash(way.id + ":style:" + i));
       const width = way.length / count, start = i * width + 0.55;
       const length = width - 1.1, speed = 1.12 + rng() * 0.43, travel = length / speed;
+      const headwear = style() < 0.18;
       return {
-        way, start, length, speed, travel, yaw, priority: rng(), size: 0.86 + rng() * 0.24,
+        way, start, length, speed, travel, yaw, dirX, dirZ, priority: rng(), size: 0.86 + rng() * 0.24,
         clock: ((i + rng()) / count) * 2 * (travel + turn),
         jacket: new T.Color(jackets[Math.floor(rng() * jackets.length)]),
         skin: new T.Color(skins[Math.floor(rng() * skins.length)]),
         pants: new T.Color(trousers[Math.floor(rng() * trousers.length)]),
+        headwear, top: hair[headwear ? 4 + Math.floor(style() * 2) : Math.floor(style() * 4)],
+        shoulders: 0.90 + style() * 0.22,
+        stridePhase: style(),
+        backpack: style() < 0.23 ? bags[Math.floor(style() * bags.length)] : null,
       };
     });
   }).sort((a, b) => a.priority - b.priority);
@@ -170,27 +181,54 @@ export function pedestrians(v: Vectors, height: Height, profiles: RoadProfiles) 
   const group = new T.Group();
   group.name = "Simulated pedestrians";
   const material = new T.MeshStandardMaterial({ roughness: 0.91 });
-  const mesh = (geometry: T.BufferGeometry, multiples: number) => {
-    const batch = new T.InstancedMesh(geometry, material, people.length * multiples);
+  const mesh = (geometry: T.BufferGeometry, surface: T.Material, capacity: number) => {
+    const batch = new T.InstancedMesh(geometry, surface, capacity);
     batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
     batch.frustumCulled = false;
-    batch.receiveShadow = true;
     group.add(batch);
     return batch;
   };
-  const coat = mesh(new T.CylinderGeometry(0.83, 1, 1, 6), 1);
-  const face = mesh(new T.SphereGeometry(0.5, 7, 5), 2);
-  const limbs = mesh(new T.BoxGeometry(1, 1, 1), 6);
+  const coat = mesh(new T.CylinderGeometry(1, 0.81, 1, 8), material, people.length);
+  const face = mesh(new T.SphereGeometry(0.5, 7, 5), material, people.length * 2);
+  const limbs = mesh(new T.BoxGeometry(1, 1, 1), material,
+    people.reduce((capacity, p) => capacity + 6 + Number(!!p.backpack), 0));
+  for (const batch of [coat, face, limbs]) batch.receiveShadow = true;
+
+  // A single soft footprint batch tracks the local surface without refreshing the sun shadow map.
+  const shadowMaterial = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { strength: { value: 0.29 } },
+    vertexShader: `
+      varying vec2 vStamp;
+      void main() {
+        vStamp = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float strength;
+      varying vec2 vStamp;
+      void main() {
+        float fade = 1.0 - smoothstep(0.07, 1.0, dot(vStamp, vStamp));
+        gl_FragColor = vec4(0.0, 0.0, 0.0, strength * fade);
+      }
+    `,
+  });
+  const shadow = mesh(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shadowMaterial, people.length);
+  let box = 0;
   for (let i = 0; i < people.length; i++) {
-    const { jacket, skin, pants } = people[i];
+    const { jacket, skin, pants, top, backpack } = people[i];
     coat.setColorAt(i, jacket);
     face.setColorAt(i * 2, skin);
-    face.setColorAt(i * 2 + 1, hair);
+    face.setColorAt(i * 2 + 1, top);
     for (let j = 0; j < 2; j++) {
-      limbs.setColorAt(i * 6 + j, jacket);
-      limbs.setColorAt(i * 6 + 2 + j, pants);
-      limbs.setColorAt(i * 6 + 4 + j, shoes);
+      limbs.setColorAt(box + j, jacket);
+      limbs.setColorAt(box + 2 + j, pants);
+      limbs.setColorAt(box + 4 + j, shoes);
     }
+    box += 6;
+    if (backpack) limbs.setColorAt(box++, backpack);
   }
 
   const root = new T.Object3D(), part = new T.Object3D(), matrix = new T.Matrix4();
@@ -206,42 +244,77 @@ export function pedestrians(v: Vectors, height: Height, profiles: RoadProfiles) 
   }
 
   function update(dt: number) {
+    let box = 0;
     for (let i = 0; i < count; i++) {
-      const p = people[i], { travel, way } = p, half = travel + turn;
+      const p = people[i], { travel, way, size, dirX, dirZ, speed } = p, half = travel + turn;
       p.clock = (p.clock + dt) % (2 * half);
       const returning = p.clock >= half, local = p.clock % half;
       const phase = Math.min(local, travel);
-      const d = p.start + (returning ? travel - phase : phase) * p.speed;
-      const fraction = d / way.length;
-      const x = way.a[0] + (way.b[0] - way.a[0]) * fraction;
-      const z = way.a[1] + (way.b[1] - way.a[1]) * fraction;
-      const gait = Math.sin(p.clock * p.speed * 8) * 0.48 * T.MathUtils.smoothstep(Math.min(phase, travel - phase), 0, 0.35);
-      root.position.set(x, height(x, z) + way.lift + way.sample(d), z);
-      root.scale.setScalar(p.size);
-      root.rotation.y = p.yaw + (returning ? Math.PI : 0) + Math.PI * T.MathUtils.smoothstep(local, travel, half);
+      const d = p.start + (returning ? travel - phase : phase) * speed;
+      const x = way.a[0] + dirX * d, z = way.a[1] + dirZ * d;
+      const ground = groundAt(way, height, x, z, d);
+      const yaw = p.yaw + (returning ? Math.PI : 0) + Math.PI * T.MathUtils.smoothstep(local, travel, half);
+      const sin = Math.sin(yaw), cos = Math.cos(yaw);
+      const walking = T.MathUtils.smoothstep(Math.min(phase, travel - phase), 0, 0.35);
+      const cycle = phase * speed / (size * 1.38) + p.stridePhase + (returning ? 0.5 : 0);
+      const swing = Math.sin(cycle * 2 * Math.PI) * walking;
+      const bob = Math.abs(swing) * 0.025;
+      root.position.set(x, ground, z);
+      root.scale.setScalar(size);
+      root.rotation.y = yaw;
       root.updateMatrix();
-      write(coat, i, 0, 1.11 + Math.abs(gait) * 0.06, 0, 0.225, 0.62, 0.145);
-      write(face, i * 2, 0, 1.56 + Math.abs(gait) * 0.06, 0.01, 0.27, 0.29, 0.27);
-      write(face, i * 2 + 1, 0, 1.64 + Math.abs(gait) * 0.06, -0.02, 0.28, 0.19, 0.25);
+
+      const hip = 0.82 + bob;
+      write(coat, i, 0, 1.12 + bob, 0.018, 0.214 * p.shoulders, 0.64, 0.148, 0.035);
+      write(face, i * 2, 0, 1.54 + bob, 0, 0.26, 0.30, 0.25);
+      write(face, i * 2 + 1, 0, 1.63 + bob, p.headwear ? 0.025 : -0.034,
+        p.headwear ? 0.285 : 0.27, p.headwear ? 0.13 : 0.19, p.headwear ? 0.33 : 0.23);
       for (let j = 0; j < 2; j++) {
-        const side = j ? 1 : -1, swing = side * gait;
-        const footZ = -0.67 * Math.sin(swing);
-        const footY = 0.08 + 0.67 * (1 - Math.cos(swing));
-        write(limbs, i * 6 + j, side * 0.242, 1.12, -footZ * 0.39, 0.115, 0.54, 0.13, -swing * 0.75);
-        write(limbs, i * 6 + 2 + j, side * 0.105, (0.80 + footY) / 2, footZ * 0.5, 0.16, 0.74, 0.16, swing);
-        write(limbs, i * 6 + 4 + j, side * 0.105, footY, footZ + 0.042, 0.17, 0.14, 0.27);
+        const side = j ? 1 : -1;
+        const step = cycle + j * 0.5;
+        const progress = step - Math.floor(step);
+        const airborne = T.MathUtils.clamp((progress - 0.56) / 0.44, 0, 1);
+        // During stance the shoe moves back at walking speed, keeping its world position fixed.
+        const footZ = 1.38 * (0.28 - progress + T.MathUtils.smoothstep(airborne, 0, 1)) * walking;
+        const footX = side * 0.109, toeZ = footZ + 0.035;
+        const offsetX = (cos * footX + sin * toeZ) * size;
+        const offsetZ = (-sin * footX + cos * toeZ) * size;
+        const footGround = groundAt(way, height, x + offsetX, z + offsetZ, d + offsetX * dirX + offsetZ * dirZ);
+        const footY = (footGround - ground) / size + 0.069 + Math.sin(Math.PI * airborne) * 0.115 * walking;
+        const ankle = footY + 0.042, legY = hip - ankle;
+        const armPitch = -side * swing * 0.37;
+        write(limbs, box + j, side * 0.24 * p.shoulders, 1.13 + bob, -Math.sin(armPitch) * 0.21,
+          0.12, 0.51, 0.128, armPitch);
+        write(limbs, box + 2 + j, footX, (hip + ankle) / 2, footZ * 0.5,
+          0.155, Math.hypot(legY, footZ) + 0.035, 0.145, Math.atan2(-footZ, legY));
+        write(limbs, box + 4 + j, footX, footY, toeZ, 0.165, 0.13, 0.255);
       }
+      box += 6;
+      if (p.backpack) write(limbs, box++, 0, 1.13 + bob, -0.17, 0.29, 0.43, 0.16, 0.035);
+
+      // Approximate the local deck/terrain plane under the footprint, including bridge approach grades.
+      const along = groundAt(way, height, x + dirX * 0.5, z + dirZ * 0.5, d + 0.5);
+      const across = groundAt(way, height, x + dirZ * 0.5, z - dirX * 0.5, d);
+      const shadowWidth = 0.78 * size, shadowLength = 1.10 * size;
+      matrix.set(
+        dirZ * shadowWidth, 0, dirX * shadowLength, x,
+        (across - ground) * 2 * shadowWidth, 1, (along - ground) * 2 * shadowLength, ground + 0.022,
+        -dirX * shadowWidth, 0, dirZ * shadowLength, z,
+        0, 0, 0, 1,
+      );
+      shadow.setMatrixAt(i, matrix);
     }
     coat.count = count;
     face.count = count * 2;
-    limbs.count = count * 6;
-    coat.instanceMatrix.needsUpdate = true;
-    face.instanceMatrix.needsUpdate = true;
-    limbs.instanceMatrix.needsUpdate = true;
+    limbs.count = box;
+    shadow.count = count;
+    for (const batch of batches) batch.instanceMatrix.needsUpdate = true;
   }
 
+  const batches = [coat, face, limbs, shadow];
   function setHour(hour: number) {
     const activity = T.MathUtils.smoothstep(hour, 5, 10) * (1 - T.MathUtils.smoothstep(hour, 18, 23));
+    shadowMaterial.uniforms.strength.value = 0.13 + activity * 0.16;
     const next = Math.round(people.length * (0.15 + 0.85 * activity));
     if (next === count) return;
     count = next;

@@ -5,6 +5,7 @@ import { Triangles, bounds, contains, hash, random } from "./geography";
 import { isMarketLane } from "./market";
 import clockTower from "./clock-tower.json";
 import { footpathKinds } from "./traffic";
+import { asphaltOffset, mainRoadKinds } from "./road-surface";
 import { isBridge, isTunnel, PROFILE_STEP, roadPath } from "./bridges";
 import type { RoadProfiles } from "./bridges";
 export { traffic } from "./traffic";
@@ -61,13 +62,6 @@ const furnitureGeometry = {
     ]),
 };
 
-const avenue = new Set([
-  "primary",
-  "secondary",
-  "trunk",
-  "tertiary",
-  "motorway",
-]);
 const length = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 // Cosmetic road palette by class (estimated look, not mapped): darker asphalt for main streets, lighter paving for
 // pedestrian surfaces. Kerbs, sidewalks and markings derive from class and estimated width only.
@@ -197,7 +191,7 @@ export function streets(
     const bridge = isBridge(r), profile = profiles?.get(r.id), path = roadPath(r.path);
     if (path.length < 2) continue;
     const pedestrian = footpathKinds.has(r.kind),
-      main = avenue.has(r.kind),
+      main = mainRoadKinds.has(r.kind),
       w = r.width / 2,
       edge = Math.min(0.62, r.width * 0.1); // keep in sync with SHOULDER_RATIO in pipeline/vectors.py
     const tangents = path.slice(1).map((b, i) => {
@@ -299,7 +293,7 @@ export function streets(
       kerbTrim = new T.Color("#4d8a63"), // green-painted kerb top (owner-supplied reference photographs; main roads only)
       solid =
         r.kind === "primary" || r.kind === "trunk" || r.kind === "motorway",
-      roadY = pedestrian ? 0.27 : main ? 0.56 : 0.43;
+      roadY = pedestrian ? 0.27 : asphaltOffset(r.kind);
     const total = bridge ? path.slice(1).reduce((sum, p, i) => sum + length(path[i], p), 0) : 0;
     let travelled = 0;
     for (let i = 1; i < path.length; i++) {
@@ -805,26 +799,95 @@ export function boats(v: Vectors) {
     }
   }
   const ferry = ferryRoute && new T.Mesh(
-    furniture([
-      [hull.clone().scale(3, 0.95, 3), "#236171", 0, 0, 0],
-      [hull.clone().scale(2.97, 1.15, 2.98), "#f5f0e4", 0, 0.6, 0],
-      [box(6.5, 2.4, 15), "#f5f0e4", 0, 2, 1],
-      [box(6.55, 0.9, 14), "#38505f", 0, 2.4, 1],
-      [box(6.9, 0.25, 16), "#236171", 0, 3.25, 1],
-      [box(4.6, 2, 8), "#f5f0e4", 0, 4.25, 1],
-      [box(4.65, 0.8, 8.05), "#38505f", 0, 4.5, 1],
-      [box(5.1, 0.2, 8.6), "#f5f0e4", 0, 5.35, 1],
-      [cyl(0.68, 0.8, 1.75), "#ce6343", 0, 6.15, 4.1],
-    ]),
-    new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.76 }),
+    passengerFerry(hull, ferryScale),
+    new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }),
   );
-  if (ferry) {
+  if (ferry && ferryRoute) {
     ferry.name = "passenger ferry (simulated)";
     group.add(ferry);
+    for (const [x, z] of ferryRoute.samples) {
+      const pad = ferryRoute.clearance;
+      sweptBounds.expandByPoint(corner.set(x - pad, 0.35, z - pad));
+      sweptBounds.expandByPoint(corner.set(x + pad, 0.35, z + pad));
+    }
+  }
+
+  const wakeCount = fleet.length + Number(Boolean(ferryRoute));
+  const wakeSegments = 32, wakeStride = 2 * (wakeSegments + 1);
+  const wakeStern = 3.48, wakeHalfWidth = 1.7;
+  // Each strip quad fits in a hull-radius disk centred on its route midpoint.
+  // The maximum arc distance from that midpoint to either row is half the step.
+  const wakeStep = Math.min(0.65, 2 * (hullRadius - Math.hypot(wakeStern, wakeHalfWidth)) - 0.02);
+  const wakePositions = new T.BufferAttribute(new Float32Array(wakeCount * wakeStride * 3), 3)
+    .setUsage(T.DynamicDrawUsage);
+  const wakeTime = { value: 0 };
+  if (wakeCount) {
+    const uv = new Float32Array(wakeCount * wakeStride * 2);
+    const normals = new Float32Array(wakeCount * wakeStride * 3);
+    const index = [];
+    for (let slot = 0; slot < wakeCount; slot++) {
+      for (let row = 0; row <= wakeSegments; row++) {
+        const base = slot * wakeStride + 2 * row;
+        uv.set([0, row / wakeSegments, 1, row / wakeSegments], base * 2);
+        normals[base * 3 + 1] = normals[(base + 1) * 3 + 1] = 1;
+        if (row < wakeSegments) index.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      }
+    }
+    const geometry = new T.BufferGeometry()
+      .setIndex(index)
+      .setAttribute("position", wakePositions)
+      .setAttribute("normal", new T.BufferAttribute(normals, 3))
+      .setAttribute("uv", new T.BufferAttribute(uv, 2));
+    const material = new T.MeshLambertMaterial({ color: "#d3f0ee", transparent: true, depthWrite: false });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uWakeTime = wakeTime;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vWake;")
+        .replace("#include <uv_vertex>", "#include <uv_vertex>\nvWake = uv;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vWake;\nuniform float uWakeTime;")
+        .replace("#include <color_fragment>", `
+          #include <color_fragment>
+          float age = vWake.y;
+          float edge = abs(2.0 * vWake.x - 1.0);
+          float ripples = sin(47.0 * age - 2.8 * uWakeTime + 3.0 * edge);
+          float rails = 1.0 - smoothstep(0.04, 0.25, abs(edge - 0.67 - 0.055 * ripples));
+          float propWash = (1.0 - smoothstep(0.16, 0.58, edge)) * (1.0 - age);
+          float fade = smoothstep(0.0, 0.14, age) * (1.0 - smoothstep(0.16, 1.0, age));
+          diffuseColor.a *= (0.40 * rails + 0.28 * propWash) * fade * (0.8 + 0.2 * ripples);
+        `);
+    };
+    geometry.boundingSphere = sweptBounds.getBoundingSphere(new T.Sphere());
+    const wakes = new T.Mesh(geometry, material);
+    wakes.name = "boat wakes (simulated)";
+    group.add(wakes);
+  }
+
+  function phaseAt(r: Route, time: number) {
+    return (time % r.period) / r.period * turn + r.phase;
+  }
+  function writeWake(slot: number, r: Route, time: number, scale: number) {
+    const phase = phaseAt(r, time), step = wakeStep * scale / r.along;
+    for (let row = 0; row <= wakeSegments; row++) {
+      const angle = phase - row * step, u = Math.cos(angle), w = Math.sin(angle);
+      const along = r.along * u, across = r.across * w;
+      const du = -r.along * w, dw = r.across * u;
+      const dx = r.dx * du - r.dz * dw, dz = r.dz * du + r.dx * dw;
+      const invSpeed = 1 / Math.hypot(dx, dz);
+      // Sample past stern positions so the foam follows turns without swinging with the bow.
+      const x = r.p[0] + r.dx * along - r.dz * across - dx * invSpeed * wakeStern * scale;
+      const z = r.p[1] + r.dz * along + r.dx * across - dz * invSpeed * wakeStern * scale;
+      const age = row / wakeSegments;
+      const width = scale * T.MathUtils.lerp(0.8, wakeHalfWidth, Math.sin(age * Math.PI));
+      const xOffset = -dz * invSpeed * width, zOffset = dx * invSpeed * width;
+      const base = slot * wakeStride + 2 * row;
+      wakePositions.setXYZ(base, x - xOffset, 0.35, z - zOffset);
+      wakePositions.setXYZ(base + 1, x + xOffset, 0.35, z + zOffset);
+    }
   }
 
   function place(object: T.Object3D, r: Route, time: number, scale: number) {
-    const phase = (time % r.period) / r.period * turn + r.phase;
+    const phase = phaseAt(r, time);
     const u = Math.cos(phase), w = Math.sin(phase);
     const along = r.along * u, across = r.across * w;
     object.position.set(
@@ -843,11 +906,67 @@ export function boats(v: Vectors) {
       const b = fleet[i];
       place(pose, b.route, time, b.scale);
       pose.updateMatrix();
+      writeWake(i, b.route, time, b.scale);
       for (let j = 0; j < parts.length; j++) parts[j].setMatrixAt(i, pose.matrix);
     }
     for (let j = 0; j < parts.length; j++) parts[j].instanceMatrix.needsUpdate = true;
-    if (ferry && ferryRoute) place(ferry, ferryRoute, time, 1);
+    if (ferry && ferryRoute) {
+      place(ferry, ferryRoute, time, 1);
+      writeWake(fleet.length, ferryRoute, time, ferryScale);
+    }
+    if (wakeCount) {
+      wakePositions.needsUpdate = true;
+      wakeTime.value = time;
+    }
   };
   update(0);
   return { group, update };
+}
+
+
+function passengerFerry(hull: T.BufferGeometry, scale: number) {
+  const ivory = "#f5f0e4", teal = "#236171", glass = "#314f60", rail = "#d8e4e2";
+  const parts: Parameters<typeof furniture>[0] = [
+    [hull.clone().scale(scale, 0.95, scale), teal, 0, 0, 0],
+    [hull.clone().scale(2.98, 1.15, 2.98), ivory, 0, 0.6, 0],
+    [hull.clone().scale(2.88, 0.14, 2.90), "#baa88a", 0, 1.37, 0],
+    [box(6.35, 1.75, 14.1), ivory, 0, 2.28, 0.7],
+    [box(6.8, 0.25, 15.1), teal, 0, 3.25, 0.7],
+    [box(4.5, 1.94, 5.45), ivory, 0, 4.25, -2.25],
+    [box(4.93, 0.22, 5.92), ivory, 0, 5.32, -2.25],
+    [cyl(0.58, 0.74, 1.38, 10), "#c26849", 0, 4.72, 3.9],
+    [cyl(0.64, 0.59, 0.22, 10), "#344753", 0, 5.5, 3.9],
+    [cyl(0.07, 0.11, 1.29), rail, 0, 6.04, -1.9],
+    [box(1.45, 0.11, 0.16), ivory, 0, 6.49, -1.9],
+  ];
+  for (const side of [-1, 1]) {
+    const x = side * 3.18;
+    for (let i = 0; i < 7; i++) {
+      const z = -5.05 + i * 1.82;
+      parts.push([box(0.08, 0.77, 1.42), glass, x, 2.55, z]);
+    }
+    for (const z of [-4.02, -2.54, -1.06]) {
+      parts.push([box(0.07, 0.83, 1.22), glass, side * 2.26, 4.52, z]);
+      parts.push([box(0.075, 0.09, 1.18), "#73a1ad", side * 2.27, 4.8, z]);
+    }
+    // Open aft upper deck and short rails on the exposed bow and stern decks.
+    parts.push([box(0.095, 0.095, 6.27), rail, side * 3.18, 4.08, 4.48]);
+    for (const z of [1.37, 3.42, 5.5, 7.58])
+      parts.push([cyl(0.055, 0.06, 0.68), rail, side * 3.18, 3.76, z]);
+    for (const z of [-8, 8.8]) {
+      parts.push([box(0.1, 0.1, 2.2), rail, side * 2.65, 2.14, z]);
+      for (const end of [-1, 1])
+        parts.push([cyl(0.055, 0.065, 0.74), rail, side * 2.65, 1.78, z + 1.02 * end]);
+    }
+    parts.push([box(0.58, 0.22, 1.33), "#aa835e", side * 2.38, 3.67, 5.51]);
+    parts.push([cyl(0.16, 0.21, 0.29), teal, side * 0.74, 1.61, -9.51]);
+    parts.push([box(0.36, 0.25, 0.46), side < 0 ? "#bd5140" : "#397c61", side * 2.33, 4.08, -4.62]);
+  }
+  for (const x of [-1.44, 0, 1.44]) {
+    parts.push([box(1.24, 0.89, 0.07), glass, x, 4.53, -5]);
+    parts.push([box(1.19, 0.1, 0.076), "#82aab5", x, 4.83, -5.006]);
+  }
+  parts.push([box(6.36, 0.095, 0.095), rail, 0, 4.08, 7.63]);
+  parts.push([box(5.38, 0.095, 0.095), rail, 0, 2.14, 9.9]);
+  return furniture(parts);
 }

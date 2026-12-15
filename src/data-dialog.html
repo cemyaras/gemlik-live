@@ -1,0 +1,47 @@
+    <dialog id="dataDialog" aria-labelledby="dataDialogTitle">
+      <div class="dialog-head">
+        <div class="kicker" data-text="documentation"></div>
+        <button class="close" data-label="closeSources">
+          <i data-icon="x"></i>
+        </button>
+      </div>
+      <h2 id="dataDialogTitle"><span data-text="sources"></span><span class="heading-period">.</span></h2>
+      <p class="lede" data-text="dialogLede"></p>
+      <div id="summary"></div>
+      <article id="mappedSource">
+        <h3><span class="swatch mapped"></span><span data-text="mapped"></span></h3>
+        <p data-text="mappedInfo"></p>
+        <p>
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noopener"
+            data-text="osmCredit"></a
+          >
+          ·
+          <a
+            href="https://docs.overturemaps.org/attribution/"
+            target="_blank"
+            rel="noopener"
+            data-text="overtureCredit"></a
+          >
+        </p>
+      </article>
+      <article id="measuredSource">
+        <h3><span class="swatch measured"></span><span data-text="measured"></span></h3>
+        <p data-text="measuredInfo"></p>
+        <a
+          href="https://registry.opendata.aws/copernicus-dem/"
+          target="_blank"
+          rel="noopener"
+          data-text="demSource"></a
+        >
+      </article>
+      <article id="estimatedSource">
+        <h3><span class="swatch estimated"></span><span data-text="estimated"></span></h3>
+        <p data-text="estimatedInfo"></p>
+        <p data-text="mobilityProvenance"></p>
+        <p data-text="iskeleProvenance"></p>
+        <p data-text="pierModelled"></p>
+      </article>
+    </dialog>

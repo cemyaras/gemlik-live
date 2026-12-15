@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { build } from "esbuild";
-import { Matrix4 } from "three";
+import { Matrix4, Vector3 } from "three";
 
 const { outputFiles } = await build({
   stdin: {
@@ -35,12 +35,33 @@ function headPositions(group) {
   });
 }
 
+test("pedestrian access follows foot before general access on paths and plazas", () => {
+  const roads = [
+    { id: "motor-restricted", access: "no" },
+    { id: "private-path", generalAccess: "private" },
+    { id: "allowed-path", generalAccess: "private", foot: "yes" },
+    { id: "closed-path", generalAccess: "yes", foot: "no" },
+  ].map((road, i) => ({ ...road, kind: "footway", path: [[0, 20 * i], [15, 20 * i]] }));
+  const areas = [
+    { id: "private-plaza", generalAccess: "private" },
+    { id: "allowed-plaza", generalAccess: "no", foot: "yes" },
+    { id: "closed-plaza", generalAccess: "yes", foot: "no" },
+  ].map((area, i) => {
+    const z = 100 + i * 20;
+    return { ...area, kind: "pedestrian",
+      rings: [[[0, z], [15, z], [15, z + 10], [0, z + 10], [0, z]]] };
+  });
+  const routes = walkingRoutes({ roads, areas, buildings: [], water: [] }, () => 0, new Map());
+  assert.deepEqual(new Set(routes.map((route) => route.id.split(":")[0])),
+    new Set(["motor-restricted", "allowed-path", "allowed-plaza"]));
+});
+
 test("mapped promenade and pedestrian plaza have visibly moving local figures", () => {
   const sim = pedestrians(vectors, height, profiles);
   const other = pedestrians(vectors, height, profiles);
   const start = headPositions(sim.group);
   assert.deepEqual(start, headPositions(other.group));
-  assert.equal(sim.group.children.length, 3);
+  assert.equal(sim.group.children.length, 4);
   const area = vectors.areas.find((a) => a.id === "w1217216670");
   function onPromenade(x, z) {
     return routes.filter((r) => r.id.startsWith("w1217216676")).some(({ a, b, length }) =>
@@ -56,9 +77,48 @@ test("mapped promenade and pedestrian plaza have visibly moving local figures", 
   sim.setHour(2);
   const night = headPositions(sim.group).length;
   assert.ok(night > 0 && night < start.length);
+  assert.equal(sim.group.children[3].count, night);
   sim.setHour(14);
   assert.equal(headPositions(sim.group).length, start.length);
+  assert.equal(sim.group.children[3].count, start.length);
   console.log({ routes: routes.length, day: start.length, night, plaza, quay: quay.slice(0, 4) });
+});
+
+test("walking keeps a shoe grounded and the contact shadow follows the bridge deck", () => {
+  const road = { id: "test-bridge", kind: "footway", bridge: "yes", width: 2, path: [[0, 0], [34, 0]] };
+  const ground = (x, z) => 0.04 * x - 0.1 * z;
+  const profile = (d) => 2 + d * 0.12;
+  const deck = (x, z) => ground(x, z) + profile(x) + 0.27;
+  const sim = pedestrians(
+    { roads: [road], areas: [], buildings: [], water: [] },
+    ground,
+    new Map([[road.id, { depth: 0, sample: profile }]]),
+  );
+  const [, , limbs, shadow] = sim.group.children;
+  const matrix = new Matrix4();
+  const p = new Vector3();
+  assert.equal(shadow.count, 1);
+  assert.equal(shadow.castShadow, false);
+  assert.equal(shadow.material.depthWrite, false);
+  let stepsWithLift = 0;
+  for (let frame = 0; frame < 100; frame++) {
+    sim.update(1 / 60);
+    shadow.getMatrixAt(0, matrix);
+    for (const x of [-0.5, 0.5]) {
+      for (const z of [-0.5, 0.5]) {
+        p.set(x, 0, z).applyMatrix4(matrix);
+        assert.ok(Math.abs(p.y - deck(p.x, p.z) - 0.022) < 0.0001);
+      }
+    }
+    const lift = [4, 5].map((index) => {
+      limbs.getMatrixAt(index, matrix);
+      p.set(0, -0.5, 0).applyMatrix4(matrix);
+      return p.y - deck(p.x, p.z);
+    });
+    assert.ok(Math.min(...lift) >= 0 && Math.min(...lift) < 0.005);
+    if (Math.max(...lift) > 0.07) stepsWithLift++;
+  }
+  assert.ok(stepsWithLift > 0);
 });
 
 test("every mapped route stays out of buildings and roads, and clears surface water on a bridge", () => {
